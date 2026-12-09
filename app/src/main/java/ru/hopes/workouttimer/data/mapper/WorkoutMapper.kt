@@ -3,7 +3,6 @@ package ru.hopes.workouttimer.data.mapper
 import ru.hopes.workouttimer.data.dao.WorkoutWithExercises
 import ru.hopes.workouttimer.domain.model.Exercise
 import ru.hopes.workouttimer.domain.model.Workout
-import ru.hopes.workouttimer.domain.model.WidgetWorkout
 import ru.hopes.workouttimer.domain.model.exerciseUnitOf
 
 fun WorkoutWithExercises.toDomain(): Workout {
@@ -31,14 +30,3 @@ fun WorkoutWithExercises.toDomain(): Workout {
         exercises = exercisesDomain
     )
 }
-
-fun WorkoutWithExercises.toWidgetWorkout(lastDurationMillis: Long?): WidgetWorkout {
-    return WidgetWorkout(
-        id = workout.id,
-        name = workout.name,
-        exerciseCount = exercises.size,
-        lastUseAt = workout.lastUseAt,
-        lastDurationMillis = lastDurationMillis
-    )
-}
-
