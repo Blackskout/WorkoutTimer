@@ -35,6 +35,39 @@ class WorkoutRepositoryImplTest {
     }
 
     @Test
+    fun `list and search expose domain workouts without leaking Room rows`() = runTest {
+        val dao = mockk<WorkoutDao>()
+        val row = ru.hopes.workouttimer.data.dao.WorkoutWithExercises(
+            WorkoutEntity(id = 7, name = "Спина", lastUseAt = 123L),
+            listOf(2, 1).map { order ->
+                ru.hopes.workouttimer.data.dao.ExerciseWithCatalog(
+                    ExerciseEntity(id = 70 + order, workoutId = 7L, name = "Тяга $order",
+                        weight = 5.0, sets = 3, reps = 12, restTimeMillis = 60_000L,
+                        orderInWorkout = order, note = "Заметка", catalogId = 9L, extraWeight = 2.5),
+                    catalog = null
+                )
+            }
+        )
+        val emptyRow = ru.hopes.workouttimer.data.dao.WorkoutWithExercises(
+            WorkoutEntity(id = 8, name = "Пустая", lastUseAt = 123L), emptyList()
+        )
+        every { dao.getAllWorkoutsWithExercises() } returns flowOf(listOf(row, emptyRow))
+        every { dao.searchWorkouts("Сп") } returns flowOf(listOf(row))
+        every { dao.getAllWorkouts() } returns flowOf(listOf(row.workout, emptyRow.workout))
+        val repo = WorkoutRepositoryImpl(dao, RecordingWidgetUpdater())
+        val expected = Workout(7, "Спина", listOf(
+            Exercise(71, "Тяга 1", 5.0, 3, 12, 60_000L, 1, "Заметка", 9L, ExerciseUnit.KG, 2.5),
+            Exercise(72, "Тяга 2", 5.0, 3, 12, 60_000L, 2, "Заметка", 9L, ExerciseUnit.KG, 2.5)
+        ), 123L)
+
+        assertEquals(listOf(expected, Workout(8, "Пустая", emptyList(), 123L)), repo.getAllWorkoutsWithExercise().first())
+        assertEquals(listOf(expected), repo.searchWorkoutUseCase("Сп").first())
+        assertEquals(expected, repo.getWorkoutById(7))
+        assertEquals(listOf(Workout(7, "Спина", emptyList(), 123L), Workout(8, "Пустая", emptyList(), 123L)),
+            repo.getAllWorkouts().first())
+    }
+
+    @Test
     fun `finishWorkoutSession hands session and drafts to the dao in one call`() = runTest {
         val dao = mockk<WorkoutDao>(relaxed = true)
         val sessionSlot = slot<WorkoutSessionEntity>()
@@ -130,7 +163,7 @@ class WorkoutRepositoryImplTest {
         val repo = WorkoutRepositoryImpl(dao, updater)
 
         val workout = WorkoutEntity(id = 3, name = "Ноги", lastUseAt = 1L)
-        repo.deleteWorkout(workout)
+        repo.deleteWorkout(Workout(workout.id, workout.name, emptyList(), workout.lastUseAt))
 
         coVerify { dao.deleteWorkoutWithExercises(workout) }
         assertEquals(1, updater.updateCount)

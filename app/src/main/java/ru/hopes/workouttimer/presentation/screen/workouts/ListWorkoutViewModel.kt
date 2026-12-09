@@ -17,8 +17,6 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.hopes.workouttimer.R
-import ru.hopes.workouttimer.data.dao.WorkoutWithExercises
-import ru.hopes.workouttimer.data.entity.WorkoutEntity
 import ru.hopes.workouttimer.domain.usecase.DeleteWorkoutUseCase
 import ru.hopes.workouttimer.domain.usecase.GetAllWorkoutsWithExerciseUseCase
 import ru.hopes.workouttimer.domain.usecase.GetLastSessionDurationsUseCase
@@ -27,6 +25,7 @@ import ru.hopes.workouttimer.domain.usecase.SkipWorkoutUseCase
 import ru.hopes.workouttimer.domain.usecase.UndoSkipWorkoutUseCase
 import ru.hopes.workouttimer.presentation.session.WorkoutSessionManager
 import javax.inject.Inject
+import ru.hopes.workouttimer.domain.model.Workout
 
 private const val TAG = "ListWorkoutVM"
 
@@ -108,7 +107,7 @@ class ListWorkoutViewModel @Inject constructor(
         }
     }
 
-    fun deleteWorkout(workout: WorkoutEntity) {
+    fun deleteWorkout(workout: Workout) {
         launchGuarded(R.string.list_error_delete) {
             deleteWorkoutUseCase(workout)
         }
@@ -118,7 +117,7 @@ class ListWorkoutViewModel @Inject constructor(
      * Отправляет тренировку в конец очереди без записи в историю.
      * Прежнее время кладётся в состояние, чтобы снекбар мог предложить отмену.
      */
-    fun skipWorkout(workout: WorkoutEntity) {
+    fun skipWorkout(workout: Workout) {
         launchGuarded(R.string.list_error_skip) {
             val previous = skipWorkoutUseCase(workout.id) ?: return@launchGuarded
             _state.update {
@@ -159,7 +158,7 @@ data class SkippedWorkout(
 
 data class ListWorkoutState(
     val query: String = "",
-    val workouts: List<WorkoutWithExercises> = listOf(),
+    val workouts: List<Workout> = listOf(),
     val lastSessionDurations: Map<Int, Long> = emptyMap(),
     val skippedWorkout: SkippedWorkout? = null,
     /** Сбой операции с БД; показывается снекбаром и гасится `dismissError()`. */
@@ -170,10 +169,10 @@ data class ListWorkoutState(
     val isLoaded: Boolean = true
 ) {
     /** Первая в очереди — та, которую не делали дольше всех. */
-    val nextWorkout: WorkoutWithExercises? get() = workouts.firstOrNull()
+    val nextWorkout: Workout? get() = workouts.firstOrNull()
 
     /** Остальные, в порядке очереди. */
-    val restOfQueue: List<WorkoutWithExercises> get() = workouts.drop(1)
+    val restOfQueue: List<Workout> get() = workouts.drop(1)
 
     val isSearching: Boolean get() = query.isNotBlank()
 }

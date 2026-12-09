@@ -9,9 +9,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import ru.hopes.workouttimer.data.dao.WorkoutWithExercises
-import ru.hopes.workouttimer.data.entity.WorkoutEntity
 import ru.hopes.workouttimer.presentation.ui.theme.WorkoutTimerTheme
+import ru.hopes.workouttimer.domain.model.Workout
 
 @RunWith(AndroidJUnit4::class)
 class QueueContentTest {
@@ -24,7 +23,7 @@ class QueueContentTest {
     private var returned = 0
 
     private fun workout(id: Int, name: String) =
-        WorkoutWithExercises(workout = WorkoutEntity(id = id, name = name, lastUseAt = 0L), exercises = emptyList())
+        Workout(id = id, name = name, lastUseAt = 0L, exercises = emptyList())
 
     private fun show(runningWorkoutId: Int?) = composeRule.setContent {
         WorkoutTimerTheme {

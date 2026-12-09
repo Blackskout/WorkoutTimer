@@ -5,10 +5,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import ru.hopes.workouttimer.data.dao.WorkoutWithExercises
-import ru.hopes.workouttimer.data.mapper.toDomain
-import ru.hopes.workouttimer.data.mapper.toExport
 import ru.hopes.workouttimer.domain.model.export.ExportData
+import ru.hopes.workouttimer.domain.model.export.toExport
 import ru.hopes.workouttimer.domain.repository.WorkoutRepository
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -26,8 +24,7 @@ class ExportAllWorkoutsUseCase @Inject constructor(
 
     suspend operator fun invoke(): String {
         return withContext(Dispatchers.IO) {
-            val workoutsWithExercises = repo.getAllWorkoutsWithExercise().first()
-            val workouts = workoutsWithExercises.map { it.toDomain() }
+            val workouts = repo.getAllWorkoutsWithExercise().first()
             val exportWorkouts = workouts.map { it.toExport() }
 
             val exportData = ExportData(

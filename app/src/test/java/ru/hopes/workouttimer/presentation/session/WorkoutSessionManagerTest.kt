@@ -1,6 +1,5 @@
 package ru.hopes.workouttimer.presentation.session
 
-import android.content.Context
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -21,6 +20,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.TestScope
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,7 +56,7 @@ class WorkoutSessionManagerTest {
     // Область менеджера на том же планировщике, что и runTest: виртуальное время общее.
     private lateinit var scope: CoroutineScope
 
-    private val context = mockk<Context>(relaxed = true)
+    private val notifications = mockk<WorkoutNotifications>(relaxed = true)
     private val soundPlayer = mockk<SoundPlayer>(relaxed = true)
     private val vibrationManager = mockk<VibrationManager>(relaxed = true)
     private val wakeLockHelper = mockk<WakeLockHelper>(relaxed = true)
@@ -75,12 +75,21 @@ class WorkoutSessionManagerTest {
         Dispatchers.resetMain()
     }
 
+    /** Отменяем таймеры до очистки runTest, а не только в JUnit @After. */
+    private fun runManagerTest(block: suspend TestScope.() -> Unit) = runTest {
+        try {
+            block()
+        } finally {
+            scope.cancel()
+        }
+    }
+
     private fun buildManager(
         getWorkoutByIdUseCase: GetWorkoutByIdUseCase,
         workoutRepository: WorkoutRepository,
         finishWorkoutSessionUseCase: FinishWorkoutSessionUseCase
     ): WorkoutSessionManager = WorkoutSessionManager(
-        context = context,
+        notifications = notifications,
         soundPlayer = soundPlayer,
         getWorkoutByIdUseCase = getWorkoutByIdUseCase,
         vibrationManager = vibrationManager,
@@ -101,7 +110,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `finishing the only exercise saves a session and exposes its duration`() = runTest {
+    fun `finishing the only exercise saves a session and exposes its duration`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -137,7 +146,7 @@ class WorkoutSessionManagerTest {
     // виджет может перерисоваться со старой длительностью или без неё. До этого теста порядок
     // не был закреплён ничем, кроме комментария в коде.
     @Test
-    fun `finishing the workout records the session before pushing lastUseAt`() = runTest {
+    fun `finishing the workout records the session before pushing lastUseAt`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -160,7 +169,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `excluded idle time is subtracted from the saved duration and clamped at zero`() = runTest {
+    fun `excluded idle time is subtracted from the saved duration and clamped at zero`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -205,7 +214,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `loading a workout does not save a session by itself`() = runTest {
+    fun `loading a workout does not save a session by itself`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 2, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -222,7 +231,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `a gap under the threshold excludes nothing`() = runTest {
+    fun `a gap under the threshold excludes nothing`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -240,7 +249,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `a gap over the threshold excludes only the excess`() = runTest {
+    fun `a gap over the threshold excludes only the excess`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -258,7 +267,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `multiple gaps over the threshold accumulate`() = runTest {
+    fun `multiple gaps over the threshold accumulate`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -277,7 +286,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `start after abandon resets excludedIdleMillis for a fresh session`() = runTest {
+    fun `start after abandon resets excludedIdleMillis for a fresh session`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -295,7 +304,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `onExerciseFinished registers an interaction`() = runTest {
+    fun `onExerciseFinished registers an interaction`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 2, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -314,7 +323,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `skipRest registers an interaction`() = runTest {
+    fun `skipRest registers an interaction`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 2, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -333,7 +342,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `moveToExercise registers an interaction`() = runTest {
+    fun `moveToExercise registers an interaction`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -352,7 +361,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `updateExerciseNote registers an interaction`() = runTest {
+    fun `updateExerciseNote registers an interaction`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -372,7 +381,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `automatic rest completion does not register an interaction`() = runTest {
+    fun `automatic rest completion does not register an interaction`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 2, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -391,7 +400,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `loading a workout schedules the idle reminder for the first exercise`() = runTest {
+    fun `loading a workout schedules the idle reminder for the first exercise`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -406,7 +415,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `moving to rest cancels the idle reminder`() = runTest {
+    fun `moving to rest cancels the idle reminder`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 2, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -422,7 +431,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `skipping rest re-schedules the idle reminder`() = runTest {
+    fun `skipping rest re-schedules the idle reminder`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 2, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -439,7 +448,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `finishing the workout cancels the idle reminder`() = runTest {
+    fun `finishing the workout cancels the idle reminder`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -459,7 +468,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `isLastSetOfWorkout is false on an intermediate set`() = runTest {
+    fun `isLastSetOfWorkout is false on an intermediate set`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 2, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -476,7 +485,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `isLastSetOfWorkout is false on the last set of a non-final exercise`() = runTest {
+    fun `isLastSetOfWorkout is false on the last set of a non-final exercise`() = runManagerTest {
         val first = Exercise(id = 1, name = "Push", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 1)
         val second = Exercise(id = 2, name = "Pull", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 2)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(first, second), lastUseAt = 0L)
@@ -494,7 +503,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `isLastSetOfWorkout is true on the last set of the last exercise`() = runTest {
+    fun `isLastSetOfWorkout is true on the last set of the last exercise`() = runManagerTest {
         val first = Exercise(id = 1, name = "Push", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 1)
         val second = Exercise(id = 2, name = "Pull", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 2)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(first, second), lastUseAt = 0L)
@@ -514,7 +523,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `isLastSetOfWorkout is false while resting`() = runTest {
+    fun `isLastSetOfWorkout is false while resting`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 2, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -533,7 +542,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `updateExerciseWeightAndReps stores the new values`() = runTest {
+    fun `updateExerciseWeightAndReps stores the new values`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 2, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -552,7 +561,7 @@ class WorkoutSessionManagerTest {
     // Плитки на экране выполнения берут числа из Active.weight/Active.reps, а не из
     // Active.exercise, поэтому правка обязана обновить и отдельные поля состояния тоже.
     @Test
-    fun `updateExerciseWeightAndReps refreshes the tiles of the current exercise`() = runTest {
+    fun `updateExerciseWeightAndReps refreshes the tiles of the current exercise`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 2, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -574,7 +583,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `updateExerciseWeightAndReps refreshes the exercise shown while resting`() = runTest {
+    fun `updateExerciseWeightAndReps refreshes the exercise shown while resting`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 2, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
         val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
@@ -595,7 +604,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `updateExerciseWeightAndReps of another exercise reaches it only when its turn comes`() = runTest {
+    fun `updateExerciseWeightAndReps of another exercise reaches it only when its turn comes`() = runManagerTest {
         val first = Exercise(id = 1, name = "Push", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 1)
         val second = Exercise(id = 2, name = "Pull", weight = 20.0, sets = 1, reps = 6, timeMillis = 1_000, order = 2)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(first, second), lastUseAt = 0L)
@@ -629,7 +638,7 @@ class WorkoutSessionManagerTest {
             timeMillis = 1_000, order = id, catalogId = id.toLong() * 10)
 
     @Test
-    fun `last set of the workout is recorded together with the session`() = runTest {
+    fun `last set of the workout is recorded together with the session`() = runManagerTest {
         val getWorkout = mockk<GetWorkoutByIdUseCase>()
         coEvery { getWorkout(1) } returns workoutOf(ex(1, "Присед", sets = 2))
         val repo = mockk<WorkoutRepository>(relaxed = true)
@@ -653,7 +662,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `jumping to another exercise records only finished sets`() = runTest {
+    fun `jumping to another exercise records only finished sets`() = runManagerTest {
         val squat = ex(1, "Присед", sets = 3)
         val press = ex(2, "Жим", sets = 1)
         val getWorkout = mockk<GetWorkoutByIdUseCase>()
@@ -679,7 +688,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `leaving without finishing writes no session`() = runTest {
+    fun `leaving without finishing writes no session`() = runManagerTest {
         val getWorkout = mockk<GetWorkoutByIdUseCase>()
         coEvery { getWorkout(1) } returns workoutOf(ex(1, "Присед", sets = 3))
         val finish = mockk<FinishWorkoutSessionUseCase>(relaxed = true)
@@ -693,7 +702,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `edited tiles are recorded right away even if the db write is slow`() = runTest {
+    fun `edited tiles are recorded right away even if the db write is slow`() = runManagerTest {
         val getWorkout = mockk<GetWorkoutByIdUseCase>()
         coEvery { getWorkout(1) } returns workoutOf(ex(1, "Присед", sets = 1))
         val repo = mockk<WorkoutRepository>(relaxed = true)
@@ -714,7 +723,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `double tap on the last set gives one session and one set`() = runTest {
+    fun `double tap on the last set gives one session and one set`() = runManagerTest {
         val getWorkout = mockk<GetWorkoutByIdUseCase>()
         coEvery { getWorkout(1) } returns workoutOf(ex(1, "Присед", sets = 1))
         val gate = CompletableDeferred<Unit>()
@@ -732,7 +741,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `failed finish keeps sets, reports error and retry does not duplicate the last set`() = runTest {
+    fun `failed finish keeps sets, reports error and retry does not duplicate the last set`() = runManagerTest {
         val getWorkout = mockk<GetWorkoutByIdUseCase>()
         coEvery { getWorkout(1) } returns workoutOf(ex(1, "Присед", sets = 1))
         val finish = mockk<FinishWorkoutSessionUseCase>()
@@ -755,7 +764,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `failed finish then jumping back and finishing again keeps every tapped set`() = runTest {
+    fun `failed finish then jumping back and finishing again keeps every tapped set`() = runManagerTest {
         val a = ex(1, "Присед", sets = 1)
         val b = ex(2, "Жим", sets = 1)
         val getWorkout = mockk<GetWorkoutByIdUseCase>()
@@ -786,7 +795,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `failed finish then weight edit is recorded by the retry without growing the list`() = runTest {
+    fun `failed finish then weight edit is recorded by the retry without growing the list`() = runManagerTest {
         val getWorkout = mockk<GetWorkoutByIdUseCase>()
         coEvery { getWorkout(1) } returns workoutOf(ex(1, "Присед", sets = 1))
         val finish = mockk<FinishWorkoutSessionUseCase>()
@@ -808,7 +817,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `plate extra weight edited on the tiles is recorded with the set`() = runTest {
+    fun `plate extra weight edited on the tiles is recorded with the set`() = runManagerTest {
         val plate = Exercise(
             id = 1, name = "Тяга блока", weight = 5.0, sets = 1, reps = 12, timeMillis = 1_000, order = 1,
             catalogId = 4L, unit = ExerciseUnit.PLATE
@@ -846,7 +855,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `a loaded workout is running`() = runTest {
+    fun `a loaded workout is running`() = runManagerTest {
         val manager = managerWith(singleSetWorkout())
         assertFalse(manager.isRunning)
 
@@ -856,7 +865,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `a workout that failed to load is not running`() = runTest {
+    fun `a workout that failed to load is not running`() = runManagerTest {
         val manager = managerWith()
 
         manager.start(1)
@@ -866,7 +875,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `finishing the workout stops it running`() = runTest {
+    fun `finishing the workout stops it running`() = runManagerTest {
         val manager = managerWith(singleSetWorkout())
         manager.start(1)
 
@@ -877,7 +886,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `resting and loading count as running`() = runTest {
+    fun `resting and loading count as running`() = runManagerTest {
         val gate = CompletableDeferred<Workout?>()
         val getWorkout = mockk<GetWorkoutByIdUseCase>()
         coEvery { getWorkout(1) } coAnswers { gate.await() }
@@ -894,7 +903,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `start of the same workout while running resets nothing`() = runTest {
+    fun `start of the same workout while running resets nothing`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         val id = manager.start(1)
         manager.onExerciseFinished() // подход 1 → отдых
@@ -910,7 +919,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `start of another workout while running is ignored`() = runTest {
+    fun `start of another workout while running is ignored`() = runManagerTest {
         val manager = managerWith(twoSetWorkout(1, "Ноги"), twoSetWorkout(2, "Спина"))
         val id = manager.start(1)
 
@@ -923,7 +932,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `start from Finished or Error begins a new session`() = runTest {
+    fun `start from Finished or Error begins a new session`() = runManagerTest {
         val manager = managerWith(singleSetWorkout())
         val first = manager.start(1)
         manager.onExerciseFinished() // Finished
@@ -938,7 +947,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `addRestTime extends the running rest and its ring total`() = runTest {
+    fun `addRestTime extends the running rest and its ring total`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
         manager.onExerciseFinished() // отдых 60 с
@@ -953,7 +962,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `addRestTime outside rest changes nothing`() = runTest {
+    fun `addRestTime outside rest changes nothing`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
         val before = manager.phase
@@ -965,7 +974,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `abandon releases everything, writes nothing and leaves no session`() = runTest {
+    fun `abandon releases everything, writes nothing and leaves no session`() = runManagerTest {
         val finish = mockk<FinishWorkoutSessionUseCase>(relaxed = true)
         val manager = managerWith(twoSetWorkout(), finish = finish)
         manager.start(1)
@@ -985,7 +994,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `close does nothing while the workout is in progress`() = runTest {
+    fun `close does nothing while the workout is in progress`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         val id = manager.start(1)
 
@@ -998,7 +1007,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `close ends a finished or failed session`() = runTest {
+    fun `close ends a finished or failed session`() = runManagerTest {
         val manager = managerWith(singleSetWorkout())
         val finishedId = manager.start(1)
         manager.onExerciseFinished()
@@ -1012,7 +1021,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `close during loading cancels the load`() = runTest {
+    fun `close during loading cancels the load`() = runManagerTest {
         val gate = CompletableDeferred<Workout?>()
         val getWorkout = mockk<GetWorkoutByIdUseCase>()
         coEvery { getWorkout(1) } coAnswers { gate.await() }
@@ -1026,7 +1035,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `close with a stale sessionId leaves the new session alone`() = runTest {
+    fun `close with a stale sessionId leaves the new session alone`() = runManagerTest {
         val manager = managerWith(singleSetWorkout())
         val old = manager.start(1)
         manager.onExerciseFinished() // Finished
@@ -1043,7 +1052,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `abandon during a slow note write cancels the write`() = runTest {
+    fun `abandon during a slow note write cancels the write`() = runManagerTest {
         val getWorkout = mockk<GetWorkoutByIdUseCase>()
         coEvery { getWorkout(1) } returns twoSetWorkout()
         val repo = mockk<WorkoutRepository>(relaxed = true)
@@ -1062,7 +1071,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `abandon while the finish is being written keeps the session closed`() = runTest {
+    fun `abandon while the finish is being written keeps the session closed`() = runManagerTest {
         val gate = CompletableDeferred<Unit>()
         val finish = mockk<FinishWorkoutSessionUseCase>()
         coEvery { finish(any(), any(), any(), any(), any()) } coAnswers { gate.await() }
@@ -1083,7 +1092,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `running summary follows start and end but not rest ticks`() = runTest {
+    fun `running summary follows start and end but not rest ticks`() = runManagerTest {
         val manager = managerWith(twoSetWorkout(1, "Ноги"))
         assertNull(manager.runningWorkout.value)
 
@@ -1106,7 +1115,7 @@ class WorkoutSessionManagerTest {
         get() = (session.value as WorkoutSession.Present).restOver
 
     @Test
-    fun `rest that runs out by itself raises restOver`() = runTest {
+    fun `rest that runs out by itself raises restOver`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
         manager.onExerciseFinished() // отдых
@@ -1119,7 +1128,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `skipping rest does not raise restOver`() = runTest {
+    fun `skipping rest does not raise restOver`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
         manager.onExerciseFinished()
@@ -1130,7 +1139,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `finishing a set or jumping to an exercise lowers restOver`() = runTest {
+    fun `finishing a set or jumping to an exercise lowers restOver`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
         manager.onExerciseFinished()
@@ -1160,7 +1169,7 @@ class WorkoutSessionManagerTest {
         get() = session.value as WorkoutSession.Present
 
     @Test
-    fun `added exercise goes to the end without moving the current position`() = runTest {
+    fun `added exercise goes to the end without moving the current position`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
         manager.onExerciseFinished() // отдых перед подходом 2
@@ -1176,7 +1185,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `the same source row is added only once`() = runTest {
+    fun `the same source row is added only once`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
         manager.addExerciseToday(fromBack)
@@ -1188,7 +1197,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `nothing is added without a workout in progress`() = runTest {
+    fun `nothing is added without a workout in progress`() = runManagerTest {
         val idle = managerWith(singleSetWorkout())
         assertEquals(AddResult.NO_SESSION, idle.addExerciseToday(fromBack))
 
@@ -1209,7 +1218,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `adding an exercise registers an interaction`() = runTest {
+    fun `adding an exercise registers an interaction`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
         val farFuture = System.currentTimeMillis() + 1_000_000L
@@ -1221,7 +1230,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `adding on the last set moves the end of the workout`() = runTest {
+    fun `adding on the last set moves the end of the workout`() = runManagerTest {
         val finish = mockk<FinishWorkoutSessionUseCase>(relaxed = true)
         val manager = managerWith(singleSetWorkout(), finish = finish)
         manager.start(1)
@@ -1239,7 +1248,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `sets of the added exercise are saved with the running workout`() = runTest {
+    fun `sets of the added exercise are saved with the running workout`() = runManagerTest {
         val finish = mockk<FinishWorkoutSessionUseCase>()
         val setsSlot = slot<List<RecordedSet>>()
         coEvery { finish(1, any(), any(), any(), capture(setsSlot)) } returns Unit
@@ -1266,7 +1275,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `edits of an added exercise stay in the session`() = runTest {
+    fun `edits of an added exercise stay in the session`() = runManagerTest {
         val repo = mockk<WorkoutRepository>(relaxed = true)
         val getWorkout = mockk<GetWorkoutByIdUseCase>()
         coEvery { getWorkout(1) } returns twoSetWorkout()
@@ -1285,7 +1294,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `edits of a template row still go to the template`() = runTest {
+    fun `edits of a template row still go to the template`() = runManagerTest {
         val repo = mockk<WorkoutRepository>(relaxed = true)
         val getWorkout = mockk<GetWorkoutByIdUseCase>()
         coEvery { getWorkout(1) } returns twoSetWorkout()
@@ -1301,7 +1310,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `index addressing keeps an added copy apart from a template row of the same catalog entry`() = runTest {
+    fun `index addressing keeps an added copy apart from a template row of the same catalog entry`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
         // Та же запись справочника, что у строки шаблона, но другая исходная строка.
@@ -1318,7 +1327,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `after a failed finish the first set of an added exercise is appended`() = runTest {
+    fun `after a failed finish the first set of an added exercise is appended`() = runManagerTest {
         val finish = mockk<FinishWorkoutSessionUseCase>()
         val attempts = mutableListOf<List<RecordedSet>>()
         coEvery { finish(any(), any(), any(), any(), capture(attempts)) } throws
@@ -1346,7 +1355,49 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `rest finishing keeps its own alert`() = runTest {
+    fun `rest delivery uses the current set and extension keeps the original deadline`() = runManagerTest {
+        val manager = managerWith(twoSetWorkout())
+        manager.start(1)
+        manager.onExerciseFinished()
+        val rest = manager.phase as WorkoutExecutionState.Rest
+        val deadline = slot<Long>()
+        verify(exactly = 1) {
+            notifications.startNotification(rest.exercise.name, rest.currentSet, rest.totalSets, capture(deadline))
+        }
+
+        manager.addRestTime()
+
+        verify(exactly = 1) {
+            notifications.updateNotification(rest.exercise.name, rest.currentSet, rest.totalSets,
+                deadline.captured + WorkoutSessionManager.EXTRA_REST_MILLIS)
+        }
+        clearMocks(notifications, answers = false)
+        manager.skipRest()
+        verify(exactly = 1) { notifications.stopNotification() }
+        verify(exactly = 0) { notifications.showRestFinishedNotification(any(), any(), any(), any()) }
+        assertNotNull(manager.phase as? WorkoutExecutionState.Active)
+    }
+
+    @Test
+    fun `idle delivery uses the active set and abandon cancels future delivery`() = runManagerTest {
+        val manager = managerWith(twoSetWorkout())
+        manager.start(1)
+        val active = manager.phase as WorkoutExecutionState.Active
+        testScheduler.advanceTimeBy(WorkoutSessionManager.IDLE_REMINDER_DELAY_MILLIS)
+        testScheduler.runCurrent()
+        verify(exactly = 1) {
+            notifications.showIdleReminderNotification(active.exercise.name, active.currentSet, active.totalSets)
+        }
+        clearMocks(notifications, answers = false)
+        manager.abandon()
+        testScheduler.advanceTimeBy(WorkoutSessionManager.IDLE_REMINDER_DELAY_MILLIS)
+        testScheduler.runCurrent()
+        verify(exactly = 0) { notifications.showIdleReminderNotification(any(), any(), any()) }
+        assertEquals(WorkoutSession.None, manager.session.value)
+    }
+
+    @Test
+    fun `rest finishing keeps its own alert`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
         manager.onExerciseFinished()
@@ -1358,36 +1409,36 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `rest finishing in background posts the alert`() = runTest {
+    fun `rest finishing in background posts the alert`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
         manager.onExerciseFinished()
         every { workoutAlerts.isAppInForeground() } returns false
-        clearMocks(context, answers = false)
+        clearMocks(notifications, answers = false)
 
         manager.onRestFinished()
 
-        // ACTION_STOP таймера и ACTION_SHOW_FINISHED
-        verify(exactly = 2) { context.startService(any()) }
+        verify(exactly = 1) { notifications.stopNotification() }
+        verify(exactly = 1) { notifications.showRestFinishedNotification(any(), any(), any(), any()) }
     }
 
     @Test
-    fun `rest finishing with the app on screen posts no alert`() = runTest {
+    fun `rest finishing with the app on screen posts no alert`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
         manager.onExerciseFinished()
         every { workoutAlerts.isAppInForeground() } returns true
-        clearMocks(context, answers = false)
+        clearMocks(notifications, answers = false)
 
         manager.onRestFinished()
 
-        // Только ACTION_STOP таймера
-        verify(exactly = 1) { context.startService(any()) }
+        verify(exactly = 1) { notifications.stopNotification() }
+        verify(exactly = 0) { notifications.showRestFinishedNotification(any(), any(), any(), any()) }
         assertNotNull(manager.phase as? WorkoutExecutionState.Active)
     }
 
     @Test
-    fun `continuing the workout dismisses stale alerts`() = runTest {
+    fun `continuing the workout dismisses stale alerts`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
         manager.onExerciseFinished()
@@ -1400,7 +1451,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `abandoning the workout dismisses stale alerts`() = runTest {
+    fun `abandoning the workout dismisses stale alerts`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
         manager.onExerciseFinished()
@@ -1421,7 +1472,7 @@ class WorkoutSessionManagerTest {
         get() = phase as WorkoutExecutionState.Active
 
     @Test
-    fun `finished sets are counted per exercise`() = runTest {
+    fun `finished sets are counted per exercise`() = runManagerTest {
         val manager = managerWith(workoutOf(ex(1, "Присед", sets = 3), ex(2, "Жим", sets = 2)))
         manager.start(1)
 
@@ -1433,7 +1484,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `jumping ahead leaves skipped exercises unstarted`() = runTest {
+    fun `jumping ahead leaves skipped exercises unstarted`() = runManagerTest {
         val manager = managerWith(workoutOf(ex(1, "A", sets = 1), ex(2, "B", sets = 1), ex(3, "C", sets = 1)))
         manager.start(1)
 
@@ -1443,7 +1494,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `returning to a started exercise continues from the next set`() = runTest {
+    fun `returning to a started exercise continues from the next set`() = runManagerTest {
         val manager = managerWith(workoutOf(ex(1, "Присед", sets = 4), ex(2, "Жим", sets = 1)))
         manager.start(1)
         manager.onExerciseFinished()
@@ -1458,7 +1509,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `returning to a finished exercise starts a repeat round from set 1`() = runTest {
+    fun `returning to a finished exercise starts a repeat round from set 1`() = runManagerTest {
         val manager = managerWith(workoutOf(ex(1, "Присед", sets = 1), ex(2, "Жим", sets = 2)))
         manager.start(1)
         manager.onExerciseFinished() // присед сделан → отдых перед жимом
@@ -1471,7 +1522,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `after an exercise the next unfinished one below comes next`() = runTest {
+    fun `after an exercise the next unfinished one below comes next`() = runManagerTest {
         val manager = managerWith(
             workoutOf(ex(1, "A", sets = 1), ex(2, "B", sets = 1), ex(3, "C", sets = 1), ex(4, "D", sets = 1))
         )
@@ -1483,7 +1534,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `after the last exercise in the list the first skipped one comes next`() = runTest {
+    fun `after the last exercise in the list the first skipped one comes next`() = runManagerTest {
         val finish = mockk<FinishWorkoutSessionUseCase>(relaxed = true)
         val manager = managerWith(workoutOf(ex(1, "A", sets = 1), ex(2, "B", sets = 1), ex(3, "C", sets = 1)), finish = finish)
         manager.start(1)
@@ -1499,7 +1550,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `the next exercise resumes where it was left`() = runTest {
+    fun `the next exercise resumes where it was left`() = runManagerTest {
         val manager = managerWith(workoutOf(ex(1, "A", sets = 1), ex(2, "B", sets = 3)))
         manager.start(1)
         manager.moveToExercise(1)
@@ -1514,7 +1565,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `the workout ends only when every exercise is done`() = runTest {
+    fun `the workout ends only when every exercise is done`() = runManagerTest {
         val finish = mockk<FinishWorkoutSessionUseCase>(relaxed = true)
         val manager = managerWith(workoutOf(ex(1, "A", sets = 1), ex(2, "B", sets = 1)), finish = finish)
         manager.start(1)
@@ -1530,7 +1581,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `a repeat round of the only unfinished exercise is not the end`() = runTest {
+    fun `a repeat round of the only unfinished exercise is not the end`() = runManagerTest {
         // A сделано, B нет: повтор A на последнем подходе ведёт к B, а не к записи.
         val manager = managerWith(workoutOf(ex(1, "A", sets = 1), ex(2, "B", sets = 1)))
         manager.start(1)
@@ -1556,7 +1607,7 @@ class WorkoutSessionManagerTest {
     )
 
     @Test
-    fun `pairing keeps the current phase and position`() = runTest {
+    fun `pairing keeps the current phase and position`() = runManagerTest {
         val manager = managerWith(supersetWorkout())
         manager.start(1)
 
@@ -1568,7 +1619,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `a lead set is followed by a short transition to the same set of the second`() = runTest {
+    fun `a lead set is followed by a short transition to the same set of the second`() = runManagerTest {
         val manager = managerWith(supersetWorkout())
         manager.start(1)
         manager.pairWith(1)
@@ -1584,7 +1635,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `a second set is followed by the longer of both rests back to the lead`() = runTest {
+    fun `a second set is followed by the longer of both rests back to the lead`() = runManagerTest {
         val manager = managerWith(supersetWorkout())
         manager.start(1)
         manager.pairWith(1)
@@ -1602,7 +1653,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `when the lead runs out the second goes on alone with its own rest`() = runTest {
+    fun `when the lead runs out the second goes on alone with its own rest`() = runManagerTest {
         val manager = managerWith(supersetWorkout(calvesSets = 3, bicepsSets = 1))
         manager.start(1)
         manager.pairWith(1)
@@ -1620,7 +1671,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `when the second runs out the lead goes on alone with its own rest`() = runTest {
+    fun `when the second runs out the lead goes on alone with its own rest`() = runManagerTest {
         val manager = managerWith(supersetWorkout(calvesSets = 1, bicepsSets = 3))
         manager.start(1)
         manager.pairWith(1)
@@ -1639,7 +1690,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `after the pair is done the workout moves on and records every set`() = runTest {
+    fun `after the pair is done the workout moves on and records every set`() = runManagerTest {
         val finish = mockk<FinishWorkoutSessionUseCase>()
         val setsSlot = slot<List<RecordedSet>>()
         coEvery { finish(any(), any(), any(), any(), capture(setsSlot)) } returns Unit
@@ -1658,7 +1709,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `pairing is refused for itself, a finished or an already paired exercise`() = runTest {
+    fun `pairing is refused for itself, a finished or an already paired exercise`() = runManagerTest {
         val manager = managerWith(
             workoutOf(ex(1, "A", sets = 2), ex(2, "B", sets = 1), ex(3, "C", sets = 1), ex(4, "D", sets = 1))
         )
@@ -1677,14 +1728,14 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `nothing is paired without a workout in progress`() = runTest {
+    fun `nothing is paired without a workout in progress`() = runManagerTest {
         val manager = managerWith(supersetWorkout())
 
         assertFalse(manager.pairWith(1))
     }
 
     @Test
-    fun `unpairing brings back the plain order`() = runTest {
+    fun `unpairing brings back the plain order`() = runManagerTest {
         val manager = managerWith(supersetWorkout())
         manager.start(1)
         manager.pairWith(1)
@@ -1699,7 +1750,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `unpairing works from either exercise of the pair`() = runTest {
+    fun `unpairing works from either exercise of the pair`() = runManagerTest {
         val manager = managerWith(supersetWorkout())
         manager.start(1)
         manager.pairWith(1)
@@ -1711,7 +1762,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `pairing registers an interaction`() = runTest {
+    fun `pairing registers an interaction`() = runManagerTest {
         val manager = managerWith(supersetWorkout())
         manager.start(1)
         val farFuture = System.currentTimeMillis() + 10_000_000L
@@ -1725,7 +1776,7 @@ class WorkoutSessionManagerTest {
     // --- «Вернуть подход»: откат случайного «Закончить подход» ---
 
     @Test
-    fun `undo brings back the same set and drops the rest and the recorded set`() = runTest {
+    fun `undo brings back the same set and drops the rest and the recorded set`() = runManagerTest {
         val manager = managerWith(workoutOf(ex(1, "Присед", sets = 3)))
         manager.start(1)
         manager.onExerciseFinished() // подход 1 → отдых перед 2
@@ -1741,7 +1792,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `undo works after the rest is over too`() = runTest {
+    fun `undo works after the rest is over too`() = runManagerTest {
         val manager = managerWith(workoutOf(ex(1, "Присед", sets = 3)))
         manager.start(1)
         manager.onExerciseFinished()
@@ -1754,7 +1805,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `undo after moving to the next exercise returns to the previous one`() = runTest {
+    fun `undo after moving to the next exercise returns to the previous one`() = runManagerTest {
         val manager = managerWith(workoutOf(ex(1, "A", sets = 1), ex(2, "B", sets = 2)))
         manager.start(1)
         manager.onExerciseFinished() // A сделано → отдых перед B
@@ -1767,7 +1818,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `undo inside a superset returns to the lead`() = runTest {
+    fun `undo inside a superset returns to the lead`() = runManagerTest {
         val manager = managerWith(supersetWorkout())
         manager.start(1)
         manager.pairWith(1)
@@ -1782,7 +1833,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `undo of a repeat round keeps the exercise done`() = runTest {
+    fun `undo of a repeat round keeps the exercise done`() = runManagerTest {
         // Повтор сделанного не растит doneSets — откат его и не уменьшает.
         val manager = managerWith(workoutOf(ex(1, "A", sets = 1), ex(2, "B", sets = 1)))
         manager.start(1)
@@ -1797,7 +1848,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `undo keeps exercises added during the rest`() = runTest {
+    fun `undo keeps exercises added during the rest`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
         manager.onExerciseFinished()
@@ -1810,7 +1861,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `undo keeps the values that were on the tiles`() = runTest {
+    fun `undo keeps the values that were on the tiles`() = runManagerTest {
         val manager = managerWith(workoutOf(ex(1, "Присед", sets = 3, weight = 60.0, reps = 6)))
         manager.start(1)
         manager.updateExerciseWeightAndReps(0, weight = 70.0, extraWeight = 0.0, reps = 5)
@@ -1823,7 +1874,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `there is nothing to undo after moving by the picker`() = runTest {
+    fun `there is nothing to undo after moving by the picker`() = runManagerTest {
         val manager = managerWith(workoutOf(ex(1, "A", sets = 2), ex(2, "B", sets = 2)))
         manager.start(1)
         manager.onExerciseFinished()
@@ -1836,7 +1887,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `only the last set can be undone`() = runTest {
+    fun `only the last set can be undone`() = runManagerTest {
         val manager = managerWith(workoutOf(ex(1, "Присед", sets = 3)))
         manager.start(1)
         manager.onExerciseFinished()
@@ -1851,7 +1902,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `the finishing set cannot be undone`() = runTest {
+    fun `the finishing set cannot be undone`() = runManagerTest {
         val finish = mockk<FinishWorkoutSessionUseCase>(relaxed = true)
         val manager = managerWith(workoutOf(ex(1, "Присед", sets = 1)), finish = finish)
         manager.start(1)
@@ -1864,7 +1915,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `undo after a failed save restores the replaced set and the retry flag`() = runTest {
+    fun `undo after a failed save restores the replaced set and the retry flag`() = runManagerTest {
         val finish = mockk<FinishWorkoutSessionUseCase>()
         coEvery { finish(any(), any(), any(), any(), any()) } throws IllegalStateException("db")
         val manager = managerWith(workoutOf(ex(1, "A", sets = 1)), finish = finish)
@@ -1886,7 +1937,7 @@ class WorkoutSessionManagerTest {
     // --- Долгое нажатие: прошло и осталось ---
 
     @Test
-    fun `eta elapsed excludes idle the same way as the saved duration`() = runTest {
+    fun `eta elapsed excludes idle the same way as the saved duration`() = runManagerTest {
         val manager = managerWith(workoutOf(ex(1, "Присед", sets = 3)))
         manager.start(1)
         val startedAt = manager.lastInteractionAt
@@ -1903,7 +1954,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `eta is not an interaction`() = runTest {
+    fun `eta is not an interaction`() = runManagerTest {
         val manager = managerWith(workoutOf(ex(1, "Присед", sets = 3)))
         manager.start(1)
         val before = manager.lastInteractionAt
@@ -1914,7 +1965,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `there is no eta without a running workout`() = runTest {
+    fun `there is no eta without a running workout`() = runManagerTest {
         val manager = managerWith(workoutOf(ex(1, "Присед", sets = 1)))
         assertNull(manager.workoutEta())
         manager.start(1)

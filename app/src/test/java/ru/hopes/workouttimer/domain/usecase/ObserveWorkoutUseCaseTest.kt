@@ -8,24 +8,18 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import ru.hopes.workouttimer.data.dao.ExerciseWithCatalog
-import ru.hopes.workouttimer.data.dao.WorkoutWithExercises
-import ru.hopes.workouttimer.data.entity.ExerciseEntity
-import ru.hopes.workouttimer.data.entity.WorkoutEntity
 import ru.hopes.workouttimer.domain.repository.WorkoutRepository
+import ru.hopes.workouttimer.domain.model.Exercise
+import ru.hopes.workouttimer.domain.model.Workout
 
 class ObserveWorkoutUseCaseTest {
 
-    private fun workout(id: Int, name: String, vararg exercises: Pair<String, Int>) = WorkoutWithExercises(
-        workout = WorkoutEntity(id = id, name = name, lastUseAt = 0L),
-        exercises = exercises.mapIndexed { index, (exerciseName, order) ->
-            ExerciseWithCatalog(
-                exercise = ExerciseEntity(
-                    id = id * 10 + index, workoutId = id.toLong(), name = exerciseName, weight = 60.0,
-                    sets = 4, reps = 8, restTimeMillis = 120_000L, orderInWorkout = order, catalogId = 1L
-                ),
-                catalog = null
-            )
+    private fun workout(id: Int, name: String, vararg exercises: Pair<String, Int>) = Workout(id = id, name = name, lastUseAt = 0L,
+        exercises = exercises.sortedBy { it.second }.mapIndexed { index, (exerciseName, order) ->
+            Exercise(
+                    id = id * 10 + index, name = exerciseName, weight = 60.0,
+                    sets = 4, reps = 8, timeMillis = 120_000L, order = order, catalogId = 1L
+                )
         }
     )
 

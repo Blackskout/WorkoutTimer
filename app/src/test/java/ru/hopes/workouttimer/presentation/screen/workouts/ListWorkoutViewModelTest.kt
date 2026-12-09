@@ -25,16 +25,14 @@ import org.junit.Test
 import kotlinx.coroutines.flow.MutableStateFlow
 import ru.hopes.workouttimer.presentation.session.RunningWorkout
 import ru.hopes.workouttimer.presentation.session.WorkoutSessionManager
-import ru.hopes.workouttimer.data.dao.ExerciseWithCatalog
-import ru.hopes.workouttimer.data.dao.WorkoutWithExercises
-import ru.hopes.workouttimer.data.entity.ExerciseEntity
-import ru.hopes.workouttimer.data.entity.WorkoutEntity
 import ru.hopes.workouttimer.domain.usecase.DeleteWorkoutUseCase
 import ru.hopes.workouttimer.domain.usecase.GetAllWorkoutsWithExerciseUseCase
 import ru.hopes.workouttimer.domain.usecase.GetLastSessionDurationsUseCase
 import ru.hopes.workouttimer.domain.usecase.SearchWorkoutsUseCase
 import ru.hopes.workouttimer.domain.usecase.SkipWorkoutUseCase
 import ru.hopes.workouttimer.domain.usecase.UndoSkipWorkoutUseCase
+import ru.hopes.workouttimer.domain.model.Exercise
+import ru.hopes.workouttimer.domain.model.Workout
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ListWorkoutViewModelTest {
@@ -47,24 +45,19 @@ class ListWorkoutViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun workoutWith(id: Int, name: String, lastUseAt: Long) = WorkoutWithExercises(
-        workout = WorkoutEntity(id = id, name = name, lastUseAt = lastUseAt),
+    private fun workoutWith(id: Int, name: String, lastUseAt: Long) = Workout(id = id, name = name, lastUseAt = lastUseAt,
         exercises = listOf(
-            ExerciseWithCatalog(
-                exercise = ExerciseEntity(
+            Exercise(
                     id = id,
-                    workoutId = id.toLong(),
                     name = "Упражнение",
                     weight = 10.0,
                     sets = 3,
                     reps = 12,
-                    restTimeMillis = 120_000L,
-                    orderInWorkout = 1,
+                    timeMillis = 120_000L,
+                    order = 1,
                     note = "",
                     catalogId = 1L
-                ),
-                catalog = null
-            )
+                )
         )
     )
 
@@ -72,8 +65,8 @@ class ListWorkoutViewModelTest {
         mockk<WorkoutSessionManager>().also { every { it.runningWorkout } returns running }
 
     private fun viewModel(
-        workouts: List<WorkoutWithExercises> = emptyList(),
-        searchResults: List<WorkoutWithExercises> = workouts,
+        workouts: List<Workout> = emptyList(),
+        searchResults: List<Workout> = workouts,
         durations: Map<Int, Long> = emptyMap(),
         skip: SkipWorkoutUseCase = mockk(relaxed = true),
         undoSkip: UndoSkipWorkoutUseCase = mockk(relaxed = true),
@@ -107,7 +100,7 @@ class ListWorkoutViewModelTest {
 
         val state = vm.state.value
         assertEquals(1, state.workouts.size)
-        assertEquals("Ноги", state.workouts.first().workout.name)
+        assertEquals("Ноги", state.workouts.first().name)
         assertEquals(1, state.workouts.first().exercises.size)
         assertEquals(3_120_000L, state.lastSessionDurations[1])
     }
@@ -119,7 +112,7 @@ class ListWorkoutViewModelTest {
         val vm = viewModel(skip = skip)
         testScheduler.advanceUntilIdle()
 
-        vm.skipWorkout(WorkoutEntity(id = 7, name = "Спина", lastUseAt = 555L))
+        vm.skipWorkout(Workout(exercises = emptyList(), id = 7, name = "Спина", lastUseAt = 555L))
         testScheduler.advanceUntilIdle()
 
         val skipped = vm.state.value.skippedWorkout
@@ -136,7 +129,7 @@ class ListWorkoutViewModelTest {
         val vm = viewModel(skip = skip, undoSkip = undo)
         testScheduler.advanceUntilIdle()
 
-        vm.skipWorkout(WorkoutEntity(id = 7, name = "Спина", lastUseAt = 555L))
+        vm.skipWorkout(Workout(exercises = emptyList(), id = 7, name = "Спина", lastUseAt = 555L))
         testScheduler.advanceUntilIdle()
         vm.undoSkip()
         testScheduler.advanceUntilIdle()
@@ -152,7 +145,7 @@ class ListWorkoutViewModelTest {
         val vm = viewModel(skip = skip)
         testScheduler.advanceUntilIdle()
 
-        vm.skipWorkout(WorkoutEntity(id = 9, name = "Нет", lastUseAt = 0L))
+        vm.skipWorkout(Workout(exercises = emptyList(), id = 9, name = "Нет", lastUseAt = 0L))
         testScheduler.advanceUntilIdle()
 
         assertNull(vm.state.value.skippedWorkout)
@@ -186,8 +179,8 @@ class ListWorkoutViewModelTest {
         assertEquals("Спина", state.query)
         assertTrue(state.isSearching)
         assertEquals(1, state.workouts.size)
-        assertEquals(2, state.workouts.first().workout.id)
-        assertEquals("Спина", state.workouts.first().workout.name)
+        assertEquals(2, state.workouts.first().id)
+        assertEquals("Спина", state.workouts.first().name)
         verify { search("Спина") }
     }
 
@@ -270,7 +263,7 @@ class ListWorkoutViewModelTest {
         val state = vm.state.value
         assertFalse(state.isSearching)
         assertEquals(1, state.workouts.size)
-        assertEquals(1, state.workouts.first().workout.id)
+        assertEquals(1, state.workouts.first().id)
     }
 
     @Test
@@ -281,7 +274,7 @@ class ListWorkoutViewModelTest {
         val vm = viewModel(skip = skip, undoSkip = undo)
         testScheduler.advanceUntilIdle()
 
-        vm.skipWorkout(WorkoutEntity(id = 7, name = "Спина", lastUseAt = 555L))
+        vm.skipWorkout(Workout(exercises = emptyList(), id = 7, name = "Спина", lastUseAt = 555L))
         testScheduler.advanceUntilIdle()
         assertNotNull(vm.state.value.skippedWorkout)
 
@@ -304,7 +297,7 @@ class ListWorkoutViewModelTest {
         val vm = viewModel(delete = delete)
         testScheduler.advanceUntilIdle()
 
-        vm.deleteWorkout(WorkoutEntity(id = 3, name = "Ноги", lastUseAt = 0L))
+        vm.deleteWorkout(Workout(exercises = emptyList(), id = 3, name = "Ноги", lastUseAt = 0L))
         testScheduler.advanceUntilIdle()
 
         assertEquals(R.string.list_error_delete, vm.state.value.errorMessage)
@@ -318,7 +311,7 @@ class ListWorkoutViewModelTest {
             val vm = viewModel(skip = skip)
             testScheduler.advanceUntilIdle()
 
-            vm.skipWorkout(WorkoutEntity(id = 7, name = "Спина", lastUseAt = 555L))
+            vm.skipWorkout(Workout(exercises = emptyList(), id = 7, name = "Спина", lastUseAt = 555L))
             testScheduler.advanceUntilIdle()
 
             assertEquals(R.string.list_error_skip, vm.state.value.errorMessage)
@@ -336,7 +329,7 @@ class ListWorkoutViewModelTest {
             val vm = viewModel(skip = skip, undoSkip = undo)
             testScheduler.advanceUntilIdle()
 
-            vm.skipWorkout(WorkoutEntity(id = 7, name = "Спина", lastUseAt = 555L))
+            vm.skipWorkout(Workout(exercises = emptyList(), id = 7, name = "Спина", lastUseAt = 555L))
             testScheduler.advanceUntilIdle()
             vm.undoSkip()
             testScheduler.advanceUntilIdle()
@@ -353,7 +346,7 @@ class ListWorkoutViewModelTest {
         val vm = viewModel(delete = delete)
         testScheduler.advanceUntilIdle()
 
-        vm.deleteWorkout(WorkoutEntity(id = 3, name = "Ноги", lastUseAt = 0L))
+        vm.deleteWorkout(Workout(exercises = emptyList(), id = 3, name = "Ноги", lastUseAt = 0L))
         testScheduler.advanceUntilIdle()
 
         assertNull(vm.state.value.errorMessage)
@@ -366,7 +359,7 @@ class ListWorkoutViewModelTest {
         val vm = viewModel(delete = delete)
         testScheduler.advanceUntilIdle()
 
-        vm.deleteWorkout(WorkoutEntity(id = 3, name = "Ноги", lastUseAt = 0L))
+        vm.deleteWorkout(Workout(exercises = emptyList(), id = 3, name = "Ноги", lastUseAt = 0L))
         testScheduler.advanceUntilIdle()
         assertNotNull(vm.state.value.errorMessage)
 
