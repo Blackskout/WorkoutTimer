@@ -80,6 +80,7 @@ class WorkoutSessionManager @Inject constructor(
     // Последний подход уже в списке, но сессия не записалась: повторное нажатие
     // пробует записать снова, не добавляя подход второй раз.
     private var finishPending = false
+    private var restFinishedWhileSaving = false
 
     private var timerJob: Job? = null
     private var restFinishAt = 0L
@@ -164,6 +165,7 @@ class WorkoutSessionManager @Inject constructor(
 
     /** Выход без сохранения: всё, что раньше делал уход с экрана, плюс сброс состояния. */
     fun abandon() {
+        if (present?.isFinishing == true) return
         endSession()
     }
 
@@ -199,6 +201,7 @@ class WorkoutSessionManager @Inject constructor(
     }
 
     fun skipRest() {
+        if (present?.isFinishing == true) return
         registerInteraction()
         timerJob?.cancel()
         wakeLockHelper.release()
@@ -230,7 +233,7 @@ class WorkoutSessionManager @Inject constructor(
 
     /** Кнопка «+30 с» в уведомлении: продлевает идущий отдых. */
     fun addRestTime(extraMillis: Long = EXTRA_REST_MILLIS) {
-        if (!isRestTimerActive) return
+        if (present?.isFinishing == true || !isRestTimerActive) return
         val rest = present?.phase as? WorkoutExecutionState.Rest ?: return
         registerInteraction()
         val finishTime = restFinishAt + extraMillis
@@ -291,23 +294,25 @@ class WorkoutSessionManager @Inject constructor(
     }
 
     internal fun onRestFinished() {
-        val current = present
-        val previous = current?.phase as? WorkoutExecutionState.Rest
+        val current = present ?: return
+        val previous = current.phase as? WorkoutExecutionState.Rest ?: return
+        if (current.isFinishing) {
+            restFinishedWhileSaving = true
+            return
+        }
         timerJob?.cancel()
         notifications.stopNotification()
         wakeLockHelper.release()
 
-        if (current?.isFinishing != true) {
-            soundPlayer.playSound(R.raw.timer)
-            vibrationManager.vibrate()
-            if (previous != null && !workoutAlerts.isAppInForeground()) {
-                notifications.showRestFinishedNotification(
-                    exerciseName = previous.exercise.name,
-                    currentSet = previous.currentSet,
-                    totalSets = previous.totalSets,
-                    isTransition = previous.isTransition
-                )
-            }
+        soundPlayer.playSound(R.raw.timer)
+        vibrationManager.vibrate()
+        if (!workoutAlerts.isAppInForeground()) {
+            notifications.showRestFinishedNotification(
+                exerciseName = previous.exercise.name,
+                currentSet = previous.currentSet,
+                totalSets = previous.totalSets,
+                isTransition = previous.isTransition
+            )
         }
 
         updatePresent { current ->
@@ -443,6 +448,7 @@ class WorkoutSessionManager @Inject constructor(
     }
 
     private fun finishSession(current: WorkoutSession.Present, skippedIndex: Int? = null) {
+        restFinishedWhileSaving = false
         val sessionId = current.sessionId
         val workoutId = current.workoutId
         // isFinishing поднимается синхронно, до записи: второй тап его уже видит.
@@ -480,7 +486,7 @@ class WorkoutSessionManager @Inject constructor(
                 updatePresent { it.copy(isFinishing = false) }
                 _finishError.value = true
                 // Экран остался Active — заново взводим напоминание о простое.
-                scheduleIdleReminderIfActive()
+                if (restFinishedWhileSaving) onRestFinished() else scheduleIdleReminderIfActive()
                 return@launch
             }
             if (present?.sessionId == sessionId) {
@@ -488,7 +494,7 @@ class WorkoutSessionManager @Inject constructor(
                 // Finished — раньше updateLastUseAt(): тот дёргает перерисовку виджета (биндер,
                 // DataStore, композиция Glance), и экран ждал бы её. Порядок «сессия раньше
                 // updateLastUseAt()» сохраняется: виджет берёт длительность из последней сессии.
-                if (skippedIndex != null && isRestTimerActive) {
+                if (skippedIndex != null && present?.phase is WorkoutExecutionState.Rest) {
                     timerJob?.cancel()
                     wakeLockHelper.release()
                     notifications.stopNotification()
@@ -547,6 +553,7 @@ class WorkoutSessionManager @Inject constructor(
     /** Переход по шторке выбора упражнения: без сброса идущего отдыха. */
     fun moveToExercise(index: Int) {
         val current = present ?: return
+        if (index == current.exerciseIndex) return
         val target = current.exercises.getOrNull(index) ?: return
         if (current.isFinishing || !current.phase.isInProgress || target.isSkipped) return
         registerInteraction()
@@ -643,6 +650,7 @@ class WorkoutSessionManager @Inject constructor(
     /** Разъединить пару текущего упражнения; идущий переход доигрывается как есть. */
     fun unpair() {
         val current = present ?: return
+        if (current.isFinishing) return
         val pair = current.supersetOf(current.exerciseIndex) ?: return
         registerInteraction()
         setSession(current.copy(supersets = current.supersets - pair))
@@ -669,6 +677,7 @@ class WorkoutSessionManager @Inject constructor(
      * упражнения exercise.id — строка чужой тренировки, его правка живёт только в сессии.
      */
     fun updateExerciseNote(index: Int, note: String) {
+        if (present?.isFinishing == true) return
         registerInteraction()
         val row = present?.exercises?.getOrNull(index) ?: return
         if (row.addedToday) {
@@ -700,8 +709,9 @@ class WorkoutSessionManager @Inject constructor(
     }
 
     fun updateExerciseWeightAndReps(index: Int, weight: Double, extraWeight: Double, reps: Int) {
-        registerInteraction()
         val current = present ?: return
+        if (current.isFinishing) return
+        registerInteraction()
         val row = current.exercises.getOrNull(index) ?: return
         val updated = row.exercise.copy(weight = weight, extraWeight = extraWeight, reps = reps)
         val exercises = current.exercises.toMutableList().apply { set(index, row.copy(exercise = updated)) }
@@ -743,6 +753,7 @@ class WorkoutSessionManager @Inject constructor(
 
     /** Действие сессии для учёта простоя. Без аргумента — «сейчас»; [now] задают тесты. */
     fun registerInteraction(now: Long = System.currentTimeMillis()) {
+        if (present?.isFinishing == true) return
         if (lastInteractionAt != 0L) {
             val gap = now - lastInteractionAt
             if (gap > IDLE_EXCLUSION_THRESHOLD_MILLIS) {

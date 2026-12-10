@@ -55,14 +55,7 @@ class AndroidWorkoutNotifications @Inject constructor(
         totalSets: Int,
         isTransition: Boolean
     ) {
-        val intent = Intent(context, TimerNotificationService::class.java).apply {
-            action = TimerNotificationService.ACTION_SHOW_FINISHED
-            putExtra(TimerNotificationService.EXTRA_EXERCISE_NAME, exerciseName)
-            putExtra(TimerNotificationService.EXTRA_CURRENT_SET, currentSet)
-            putExtra(TimerNotificationService.EXTRA_TOTAL_SETS, totalSets)
-            putExtra(TimerNotificationService.EXTRA_TRANSITION, isTransition)
-        }
-        context.startService(intent)
+        context.postRestFinishedNotification(exerciseName, currentSet, totalSets, isTransition)
     }
 
     override fun showIdleReminderNotification(exerciseName: String, currentSet: Int, totalSets: Int) {

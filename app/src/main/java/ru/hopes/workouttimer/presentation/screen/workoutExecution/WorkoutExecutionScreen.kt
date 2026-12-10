@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -59,6 +60,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
@@ -69,6 +71,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import ru.hopes.workouttimer.presentation.service.openTimerNotificationSettings
+import ru.hopes.workouttimer.presentation.service.timerNotificationBlock
 import ru.hopes.workouttimer.R
 import ru.hopes.workouttimer.domain.model.Exercise
 import ru.hopes.workouttimer.domain.model.ExerciseUnit
@@ -115,6 +122,22 @@ fun WorkoutExecutionScreen(
 
     // Идёт тренировка — «Назад» и стрелка сворачивают её без диалога. В Loading, Error и
     // Finished сворачивать нечего: уход закрывает сессию (onCleared → close).
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val isResting = uiState is WorkoutExecutionState.Rest
+    var notificationBlock by remember(context, isResting) {
+        mutableStateOf(if (isResting) context.timerNotificationBlock() else null)
+    }
+    DisposableEffect(lifecycle, context, isResting) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (isResting && event == Lifecycle.Event.ON_RESUME) {
+                notificationBlock = context.timerNotificationBlock()
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+
     val isLive = uiState is WorkoutExecutionState.Active || uiState is WorkoutExecutionState.Rest
 
     // start() идемпотентен: при пересоздании активности и при возврате в свёрнутую
@@ -182,7 +205,7 @@ fun WorkoutExecutionScreen(
                         .padding(horizontal = ScreenPadding, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = {
+                    IconButton(enabled = !chrome.isFinishing, onClick = {
                         when {
                             !isLive -> onLeave()
                             !chrome.isFinishing -> onMinimize()
@@ -202,6 +225,7 @@ fun WorkoutExecutionScreen(
                                 name = currentExercise.name,
                                 position = chrome.currentExerciseNumber,
                                 total = chrome.totalExercises,
+                                enabled = !chrome.isFinishing,
                                 onClick = { showExercisePicker = true }
                             )
                         } else {
@@ -277,6 +301,7 @@ fun WorkoutExecutionScreen(
                 if (currentExercise != null && chrome.totalExercises > 0) {
                     ProgressSegments(
                         done = chrome.exercises.map { it.isDone },
+                        skipped = chrome.exercises.map { it.isSkipped },
                         currentIndex = chrome.exerciseIndex,
                         modifier = Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)
                     )
@@ -320,6 +345,7 @@ fun WorkoutExecutionScreen(
 
                         is WorkoutExecutionState.Active -> ActiveContent(
                             state = currentState,
+                            editsEnabled = !chrome.isFinishing,
                             onEditNote = { noteIndex = chrome.exerciseIndex },
                             onEditWeightAndReps = { focus ->
                                 weightSheetFocus = focus
@@ -329,6 +355,7 @@ fun WorkoutExecutionScreen(
 
                         is WorkoutExecutionState.Rest -> RestContent(
                             state = currentState,
+                            editsEnabled = !chrome.isFinishing,
                             onEditNote = { noteIndex = chrome.exerciseIndex },
                             onEditWeightAndReps = { focus ->
                                 weightSheetFocus = focus
@@ -355,6 +382,14 @@ fun WorkoutExecutionScreen(
                     )
                     // Когда кнопка сменила смысл: подход ↔ отдых. Ключ — вид фазы, а не сама фаза:
                     // отдых тикает каждые 200 мс, и отметка не должна сдвигаться от тиков.
+                    if (isResting && !chrome.isFinishing) notificationBlock?.let { block ->
+                        TextButton(
+                            onClick = { context.openTimerNotificationSettings(block) },
+                            modifier = Modifier.padding(horizontal = ScreenPadding)
+                        ) {
+                            Text(stringResource(R.string.execution_enable_timer_notifications))
+                        }
+                    }
                     val isActivePhase = currentState is WorkoutExecutionState.Active
                     val phaseShownAt = remember(isActivePhase) { SystemClock.uptimeMillis() }
                     Row(
@@ -363,7 +398,15 @@ fun WorkoutExecutionScreen(
                             .padding(start = ScreenPadding, end = ScreenPadding, bottom = 20.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (currentState is WorkoutExecutionState.Active) {
+                        if (chrome.isFinishing) {
+                            Button(
+                                onClick = {},
+                                enabled = false,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(stringResource(R.string.common_saving))
+                            }
+                        } else if (currentState is WorkoutExecutionState.Active) {
                             PrimaryButton(
                                 text = stringResource(R.string.execution_finish_set),
                                 onClick = {
@@ -402,7 +445,7 @@ fun WorkoutExecutionScreen(
         }
     }
 
-    if (showExercisePicker) {
+    if (!chrome.isFinishing && showExercisePicker) {
         AppBottomSheet(onDismiss = { showExercisePicker = false }) {
             Text(
                 text = stringResource(R.string.execution_exercises),
@@ -433,7 +476,7 @@ fun WorkoutExecutionScreen(
         }
     }
 
-    if (showSupersetPicker) {
+    if (!chrome.isFinishing && showSupersetPicker) {
         val lead = chrome.exercises.getOrNull(chrome.exerciseIndex)
         AppBottomSheet(onDismiss = { showSupersetPicker = false }) {
             Text(
@@ -484,7 +527,7 @@ fun WorkoutExecutionScreen(
     }
 
     val weightSheetExercise = weightSheetIndex?.let { chrome.exercises.getOrNull(it)?.exercise }
-    if (weightSheetIndex != null && weightSheetExercise != null) {
+    if (!chrome.isFinishing && weightSheetIndex != null && weightSheetExercise != null) {
         val index = weightSheetIndex ?: 0
         AppBottomSheet(onDismiss = { weightSheetIndex = null }) {
             WeightRepsSheetContent(
@@ -503,7 +546,7 @@ fun WorkoutExecutionScreen(
     }
 
     val noteExercise = noteIndex?.let { chrome.exercises.getOrNull(it)?.exercise }
-    if (noteIndex != null && noteExercise != null) {
+    if (!chrome.isFinishing && noteIndex != null && noteExercise != null) {
         val index = noteIndex ?: 0
         NoteEditDialog(
             exercise = noteExercise,
@@ -515,7 +558,7 @@ fun WorkoutExecutionScreen(
         )
     }
 
-    if (showExitDialog) {
+    if (!chrome.isFinishing && showExitDialog) {
         AlertDialog(
             onDismissRequest = { showExitDialog = false },
             title = { Text(stringResource(R.string.execution_exit_title)) },
@@ -558,7 +601,7 @@ fun WorkoutExecutionScreen(
         )
     }
 
-    if (showFinishDialog) {
+    if (!chrome.isFinishing && showFinishDialog) {
         AlertDialog(
             onDismissRequest = { showFinishDialog = false },
             title = { Text(stringResource(R.string.execution_finish_title)) },
@@ -617,17 +660,19 @@ private fun ExercisePickerRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                when {
-                    row.isSkipped -> Text(
-                        text = stringResource(R.string.execution_exercise_skipped),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = secondary
-                    )
-                    row.addedToday -> Text(
-                        text = stringResource(R.string.execution_added_today),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = secondary
-                    )
+                val status = when {
+                    row.isSkipped -> R.string.execution_exercise_skipped
+                    isCurrent -> R.string.execution_exercise_current
+                    row.isDone -> R.string.execution_exercise_done
+                    else -> null
+                }
+                val statusText = listOfNotNull(
+                    status?.let { stringResource(it) },
+                    if (isCurrent && row.isDone) stringResource(R.string.execution_exercise_done) else null,
+                    if (row.addedToday) stringResource(R.string.execution_added_today) else null
+                ).joinToString(" · ")
+                if (statusText.isNotEmpty()) {
+                    Text(statusText, style = MaterialTheme.typography.labelSmall, color = secondary)
                 }
             }
             if (!row.isSkipped && partnerPosition != null) {
@@ -638,14 +683,12 @@ private fun ExercisePickerRow(
                     modifier = Modifier.padding(start = 8.dp)
                 )
             }
-            if (!row.isDone) {
-                Text(
-                    text = "${row.doneSets}/${row.exercise.sets}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = secondary,
-                    modifier = Modifier.padding(start = 8.dp)
-                )
-            }
+            Text(
+                text = "${row.doneSets}/${row.exercise.sets}",
+                style = MaterialTheme.typography.labelMedium,
+                color = secondary,
+                modifier = Modifier.padding(start = 8.dp)
+            )
         }
         if (!row.isDone) {
             Box {
@@ -688,6 +731,7 @@ private fun ExerciseChip(
     name: String,
     position: Int,
     total: Int,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
     val shape = MaterialTheme.shapes.large
@@ -696,7 +740,7 @@ private fun ExerciseChip(
             .clip(shape)
             .background(MaterialTheme.colorScheme.surface)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .heightIn(min = 48.dp)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -728,7 +772,8 @@ internal fun ActiveContent(
     state: WorkoutExecutionState.Active,
     onEditNote: (Exercise) -> Unit,
     /** Тап по плитке веса или повторов: шторка подсвечивает свои барабаны. */
-    onEditWeightAndReps: (WeightRepsFocus) -> Unit
+    onEditWeightAndReps: (WeightRepsFocus) -> Unit,
+    editsEnabled: Boolean = true
 ) {
     Column(
         modifier = Modifier
@@ -759,7 +804,7 @@ internal fun ActiveContent(
                     value = state.weight.toCorrectNum(),
                     unit = stringResource(R.string.common_unit_kg),
                     modifier = Modifier.weight(1f),
-                    onClick = { onEditWeightAndReps(WeightRepsFocus.WEIGHT) }
+                    onClick = if (editsEnabled) ({ onEditWeightAndReps(WeightRepsFocus.WEIGHT) }) else null
                 )
 
                 ExerciseUnit.PLATE -> StatTile(
@@ -770,7 +815,7 @@ internal fun ActiveContent(
                         stringResource(R.string.unit_name_plate)
                     },
                     modifier = Modifier.weight(1f),
-                    onClick = { onEditWeightAndReps(WeightRepsFocus.WEIGHT) }
+                    onClick = if (editsEnabled) ({ onEditWeightAndReps(WeightRepsFocus.WEIGHT) }) else null
                 )
 
                 // Без веса плитки нагрузки нет: повторы занимают всю ширину.
@@ -780,12 +825,13 @@ internal fun ActiveContent(
                 value = state.reps.toString(),
                 unit = stringResource(R.string.common_unit_reps),
                 modifier = Modifier.weight(1f),
-                onClick = { onEditWeightAndReps(WeightRepsFocus.REPS) }
+                onClick = if (editsEnabled) ({ onEditWeightAndReps(WeightRepsFocus.REPS) }) else null
             )
         }
         NoteBlock(
             note = state.exercise.note,
             onEdit = { onEditNote(state.exercise) },
+            enabled = editsEnabled,
             modifier = Modifier.padding(top = 14.dp)
         )
     }
@@ -796,7 +842,8 @@ private fun RestContent(
     state: WorkoutExecutionState.Rest,
     onEditNote: (Exercise) -> Unit,
     /** Тап по плитке веса или повторов: шторка подсвечивает свои барабаны. */
-    onEditWeightAndReps: (WeightRepsFocus) -> Unit
+    onEditWeightAndReps: (WeightRepsFocus) -> Unit,
+    editsEnabled: Boolean = true
 ) {
     Column(
         modifier = Modifier
@@ -834,7 +881,7 @@ private fun RestContent(
                 .padding(top = 2.dp)
                 .heightIn(min = 48.dp)
                 .clip(MaterialTheme.shapes.small)
-                .clickable(role = Role.Button) { onEditWeightAndReps(WeightRepsFocus.WEIGHT) }
+                .clickable(enabled = editsEnabled, role = Role.Button) { onEditWeightAndReps(WeightRepsFocus.WEIGHT) }
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -861,6 +908,7 @@ private fun RestContent(
         NoteBlock(
             note = state.exercise.note,
             onEdit = { onEditNote(state.exercise) },
+            enabled = editsEnabled,
             modifier = Modifier.padding(top = 14.dp)
         )
     }
@@ -870,7 +918,8 @@ private fun RestContent(
 private fun NoteBlock(
     note: String,
     onEdit: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     Column(
         modifier = modifier
@@ -881,7 +930,7 @@ private fun NoteBlock(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SectionHeader(text = stringResource(R.string.common_note), modifier = Modifier.weight(1f))
-            IconButton(onClick = onEdit) {
+            IconButton(onClick = onEdit, enabled = enabled) {
                 Icon(
                     Icons.Default.Edit,
                     contentDescription = stringResource(R.string.execution_edit_note),

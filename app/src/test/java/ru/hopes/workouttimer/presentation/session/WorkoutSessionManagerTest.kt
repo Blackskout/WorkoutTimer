@@ -110,6 +110,21 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
+    fun `selecting current exercise leaves the rest and undo untouched`() = runManagerTest {
+        val manager = managerWith(twoSetWorkout())
+        manager.start(1)
+        manager.onExerciseFinished()
+        val before = manager.session.value
+        clearMocks(notifications, answers = false)
+
+        manager.moveToExercise(0)
+
+        assertSame(before, manager.session.value)
+        verify(exactly = 0) { notifications.updateNotification(any(), any(), any(), any()) }
+        assertTrue(manager.undoLastSet())
+    }
+
+    @Test
     fun `finishing the only exercise saves a session and exposes its duration`() = runManagerTest {
         val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 1)
         val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
@@ -342,20 +357,13 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `moveToExercise registers an interaction`() = runManagerTest {
-        val exercise = Exercise(id = 1, name = "Push", weight = 10.0, sets = 1, reps = 5, timeMillis = 1_000, order = 1)
-        val workout = Workout(id = 1, name = "Test", exercises = listOf(exercise), lastUseAt = 0L)
-        val getWorkoutByIdUseCase = mockk<GetWorkoutByIdUseCase>()
-        coEvery { getWorkoutByIdUseCase(1) } returns workout
-        val workoutRepository = mockk<WorkoutRepository>(relaxed = true)
-        val finishWorkoutSessionUseCase = mockk<FinishWorkoutSessionUseCase>()
-
-        val manager = buildManager(getWorkoutByIdUseCase, workoutRepository, finishWorkoutSessionUseCase)
+    fun `moving to another exercise registers an interaction`() = runManagerTest {
+        val manager = managerWith(workoutOf(ex(1, "Жим", sets = 2), ex(2, "Тяга", sets = 2)))
         manager.start(1)
         val farFuture = System.currentTimeMillis() + 1_000_000L
         manager.registerInteraction(now = farFuture)
 
-        manager.moveToExercise(0)
+        manager.moveToExercise(1)
 
         assertTrue(manager.lastInteractionAt < farFuture)
     }
@@ -756,6 +764,7 @@ class WorkoutSessionManagerTest {
         assertTrue(manager.finishError.value)
         assertTrue(manager.phase is WorkoutExecutionState.Active)
 
+        manager.moveToExercise(0) // повторный выбор текущей строки не сбрасывает признак повтора.
         manager.dismissFinishError()
         manager.onExerciseFinished()   // повтор
 
@@ -1072,7 +1081,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `abandon while the finish is being written keeps the session closed`() = runManagerTest {
+    fun `abandon while the finish is being written is ignored`() = runManagerTest {
         val gate = CompletableDeferred<Unit>()
         val finish = mockk<FinishWorkoutSessionUseCase>()
         coEvery { finish(any(), any(), any(), any(), any()) } coAnswers { gate.await() }
@@ -1086,7 +1095,7 @@ class WorkoutSessionManagerTest {
         manager.abandon()
         gate.complete(Unit)
 
-        assertEquals(WorkoutSession.None, manager.session.value)
+        assertTrue(manager.phase is WorkoutExecutionState.Finished)
         assertFalse(manager.finishError.value)
         coVerify(exactly = 1) { finish(any(), any(), any(), any(), any()) }
         coVerify(exactly = 1) { repo.updateLastUseAt(1) }
@@ -1150,11 +1159,13 @@ class WorkoutSessionManagerTest {
         manager.onExerciseFinished() // последний подход → Finished
         assertFalse(manager.restOver)
 
-        val other = managerWith(twoSetWorkout())
+        val other = managerWith(workoutOf(ex(1, "Жим", sets = 2), ex(2, "Тяга", sets = 2)))
         other.start(1)
         other.onExerciseFinished()
         other.onRestFinished()
         other.moveToExercise(0)
+        assertTrue(other.restOver)
+        other.moveToExercise(1)
         assertFalse(other.restOver)
     }
 
@@ -1531,7 +1542,7 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
-    fun `rest can expire silently while the final skip is being saved`() = runManagerTest {
+    fun `rest expiry and skip leave the phase alone while the final skip is being saved`() = runManagerTest {
         val finish = mockk<FinishWorkoutSessionUseCase>()
         val saved = CompletableDeferred<Unit>()
         coEvery { finish(any(), any(), any(), any(), any()) } coAnswers { saved.await() }
@@ -1541,7 +1552,10 @@ class WorkoutSessionManagerTest {
 
         manager.skipExercise(0, confirmFinish = true)
         assertTrue(manager.snapshot.isFinishing)
+        manager.skipRest()
+        manager.addRestTime()
         manager.onRestFinished()
+        assertTrue(manager.phase is WorkoutExecutionState.Rest)
 
         verify(exactly = 0) { soundPlayer.playSound(any()) }
         verify(exactly = 0) { vibrationManager.vibrate() }
@@ -1549,6 +1563,32 @@ class WorkoutSessionManagerTest {
 
         saved.complete(Unit)
         assertTrue(manager.phase is WorkoutExecutionState.Finished)
+    }
+
+    @Test
+    fun `failed final skip releases deferred rest completion once and can retry`() = runManagerTest {
+        val finish = mockk<FinishWorkoutSessionUseCase>()
+        val firstSave = CompletableDeferred<Unit>()
+        val savedSets = mutableListOf<List<RecordedSet>>()
+        coEvery { finish(any(), any(), any(), any(), capture(savedSets)) } coAnswers {
+            if (savedSets.size == 1) firstSave.await()
+        }
+        val manager = managerWith(workoutOf(ex(1, "Жим", sets = 3)), finish = finish)
+        manager.start(1)
+        manager.onExerciseFinished()
+        manager.skipExercise(0, confirmFinish = true)
+
+        manager.onRestFinished()
+        firstSave.completeExceptionally(IllegalStateException("disk"))
+        manager.onRestFinished()
+
+        assertTrue(manager.finishError.value)
+        assertTrue(manager.phase is WorkoutExecutionState.Active)
+        verify(exactly = 1) { soundPlayer.playSound(any()) }
+        verify(exactly = 1) { vibrationManager.vibrate() }
+        manager.skipExercise(0, confirmFinish = true)
+        assertTrue(manager.phase is WorkoutExecutionState.Finished)
+        assertEquals(listOf(1, 1), savedSets.map { it.size })
     }
 
     @Test

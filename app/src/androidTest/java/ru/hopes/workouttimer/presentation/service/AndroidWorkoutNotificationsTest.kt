@@ -31,12 +31,11 @@ class AndroidWorkoutNotificationsTest {
         delivery.startNotification("Тяга", 2, 4, 123_000L)
         delivery.updateNotification("Тяга", 2, 4, 153_000L)
         delivery.stopNotification()
-        delivery.showRestFinishedNotification("Жим", 3, 5, true)
         delivery.showIdleReminderNotification("Присед", 1, 3)
 
         val intents = context.delivered
         assertEquals(listOf(TimerNotificationService.ACTION_START, TimerNotificationService.ACTION_UPDATE,
-            TimerNotificationService.ACTION_STOP, TimerNotificationService.ACTION_SHOW_FINISHED,
+            TimerNotificationService.ACTION_STOP,
             TimerNotificationService.ACTION_SHOW_IDLE_REMINDER), intents.map { it.action })
         assertTrue(intents.all { it.component == ComponentName(context, TimerNotificationService::class.java) })
         assertEquals(123_000L, intents[0].getLongExtra(TimerNotificationService.EXTRA_FINISH_AT, -1))
@@ -44,13 +43,9 @@ class AndroidWorkoutNotificationsTest {
         assertEquals("Тяга", intents[0].getStringExtra(TimerNotificationService.EXTRA_EXERCISE_NAME))
         assertEquals(2, intents[1].getIntExtra(TimerNotificationService.EXTRA_CURRENT_SET, -1))
         assertEquals(4, intents[1].getIntExtra(TimerNotificationService.EXTRA_TOTAL_SETS, -1))
-        assertTrue(intents[3].getBooleanExtra(TimerNotificationService.EXTRA_TRANSITION, false))
-        assertEquals("Жим", intents[3].getStringExtra(TimerNotificationService.EXTRA_EXERCISE_NAME))
-        assertEquals(3, intents[3].getIntExtra(TimerNotificationService.EXTRA_CURRENT_SET, -1))
-        assertEquals(5, intents[3].getIntExtra(TimerNotificationService.EXTRA_TOTAL_SETS, -1))
-        assertEquals("Присед", intents[4].getStringExtra(TimerNotificationService.EXTRA_EXERCISE_NAME))
-        assertEquals(1, intents[4].getIntExtra(TimerNotificationService.EXTRA_CURRENT_SET, -1))
-        assertEquals(3, intents[4].getIntExtra(TimerNotificationService.EXTRA_TOTAL_SETS, -1))
+        assertEquals("Присед", intents[3].getStringExtra(TimerNotificationService.EXTRA_EXERCISE_NAME))
+        assertEquals(1, intents[3].getIntExtra(TimerNotificationService.EXTRA_CURRENT_SET, -1))
+        assertEquals(3, intents[3].getIntExtra(TimerNotificationService.EXTRA_TOTAL_SETS, -1))
         assertFalse(intents[2].hasExtra(TimerNotificationService.EXTRA_EXERCISE_NAME))
     }
 

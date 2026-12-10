@@ -65,6 +65,27 @@ class CreateWorkoutViewModelTest {
     }
 
     @Test
+    fun `save and start returns the inserted ID and ignores a second submit`() = runTest(dispatcher) {
+        val add = mockk<AddWorkoutUseCase>()
+        val inserted = kotlinx.coroutines.CompletableDeferred<Int>()
+        coEvery { add(any()) } coAnswers { inserted.await() }
+        val vm = viewModel(add = add, catalog = catalog)
+        vm.processCommand(CreateWorkoutCommand.ChangeWorkoutName("План"))
+        val row = vm.exerciseNamed("Новая тяга")
+        vm.processCommand(CreateWorkoutCommand.UpdateExercise(row.id, row.copy(unitIfNew = ExerciseUnit.PLATE)))
+        vm.processCommand(CreateWorkoutCommand.SaveAndStart)
+        vm.processCommand(CreateWorkoutCommand.Save)
+        testScheduler.runCurrent()
+        assertTrue(vm.state.value.isSaving)
+
+        inserted.complete(42)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(42, vm.state.value.startWorkoutId)
+        coVerify(exactly = 1) { add(match { it.exercises.single().unit == ExerciseUnit.PLATE }) }
+    }
+
+    @Test
     fun `новая тренировка сохраняется с нулевым lastUseAt`() = runTest(dispatcher) {
         val add = mockk<AddWorkoutUseCase>(relaxed = true)
         val vm = viewModel(add = add)

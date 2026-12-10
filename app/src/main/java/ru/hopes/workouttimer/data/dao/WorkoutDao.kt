@@ -131,14 +131,10 @@ interface WorkoutDao {
             )
         }
 
-    // Редактор создаёт новые записи в кг: единицу меняют только на экране «Упражнения».
-    private fun editorDrafts(exercises: List<ExerciseEntity>): List<ExerciseDraft> =
-        exercises.map { ExerciseDraft(it, ExerciseUnit.KG) }
-
     @Transaction
-    suspend fun insertWorkoutResolvingCatalog(workout: WorkoutEntity, exercises: List<ExerciseEntity>): Long {
+    suspend fun insertWorkoutResolvingCatalog(workout: WorkoutEntity, exercises: List<ExerciseDraft>): Long {
         val workoutId = insertWorkout(workout)
-        insertExercises(resolveCatalog(workoutId, editorDrafts(exercises)))
+        insertExercises(resolveCatalog(workoutId, exercises))
         cleanupCatalog()
         return workoutId
     }
@@ -158,10 +154,10 @@ interface WorkoutDao {
     }
 
     @Transaction
-    suspend fun updateWorkoutResolvingCatalog(workoutId: Int, name: String, exercises: List<ExerciseEntity>) {
+    suspend fun updateWorkoutResolvingCatalog(workoutId: Int, name: String, exercises: List<ExerciseDraft>) {
         updateWorkout(workoutId, name)
         deleteExercisesByWorkoutId(workoutId.toLong())
-        insertExercises(resolveCatalog(workoutId.toLong(), editorDrafts(exercises)))
+        insertExercises(resolveCatalog(workoutId.toLong(), exercises))
         cleanupCatalog()
     }
 

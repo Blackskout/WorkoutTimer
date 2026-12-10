@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import ru.hopes.workouttimer.data.dao.ExerciseDraft
 import ru.hopes.workouttimer.data.dao.SessionSetDraft
 import ru.hopes.workouttimer.data.dao.WorkoutDao
 import ru.hopes.workouttimer.data.entity.ExerciseEntity
@@ -40,22 +41,8 @@ class WorkoutRepositoryImpl @Inject constructor(
     }
 
     override suspend fun updateWorkout(workout: Workout) {
-        val exerciseEntities = workout.exercises.map { ex ->
-            ExerciseEntity(
-                workoutId = workout.id.toLong(),
-                name = ex.name,
-                weight = ex.weight,
-                sets = ex.sets,
-                reps = ex.reps,
-                restTimeMillis = ex.timeMillis,
-                orderInWorkout = ex.order,
-                note = ex.note,
-                catalogId = 0L, // проставит транзакция DAO
-                extraWeight = ex.extraWeight
-            )
-        }
         withContext(Dispatchers.IO) {
-            dao.updateWorkoutResolvingCatalog(workout.id, workout.name, exerciseEntities)
+            dao.updateWorkoutResolvingCatalog(workout.id, workout.name, workout.exerciseDrafts())
         }
         widgetUpdater.requestUpdate()
     }
@@ -71,24 +58,29 @@ class WorkoutRepositoryImpl @Inject constructor(
         return dao.searchWorkouts(query).map { rows -> rows.map { it.toDomain() } }
     }
 
-    override suspend fun addWorkout(workout: Workout) {
-        val workoutEntity = WorkoutEntity(name = workout.name, lastUseAt = workout.lastUseAt)
-        val exerciseEntities = workout.exercises.map { ex ->
-            ExerciseEntity(
-                workoutId = 0L, // проставит транзакция DAO
-                name = ex.name,
-                weight = ex.weight,
-                sets = ex.sets,
-                reps = ex.reps,
-                restTimeMillis = ex.timeMillis,
-                orderInWorkout = ex.order,
-                note = ex.note,
-                catalogId = 0L, // проставит транзакция DAO
-                extraWeight = ex.extraWeight
-            )
-        }
-        dao.insertWorkoutResolvingCatalog(workoutEntity, exerciseEntities)
+    override suspend fun addWorkout(workout: Workout): Int {
+        val entity = WorkoutEntity(name = workout.name, lastUseAt = workout.lastUseAt)
+        val id = dao.insertWorkoutResolvingCatalog(entity, workout.exerciseDrafts())
         widgetUpdater.requestUpdate()
+        return id.toInt()
+    }
+
+    private fun Workout.exerciseDrafts() = exercises.map { exercise ->
+        ExerciseDraft(
+            exercise = ExerciseEntity(
+                workoutId = id.toLong(), // DAO устанавливает ID в транзакции.
+                name = exercise.name,
+                weight = exercise.weight,
+                sets = exercise.sets,
+                reps = exercise.reps,
+                restTimeMillis = exercise.timeMillis,
+                orderInWorkout = exercise.order,
+                note = exercise.note,
+                catalogId = 0L,
+                extraWeight = exercise.extraWeight
+            ),
+            unitIfNew = exercise.unit
+        )
     }
 
     override suspend fun updateLastUseAt(workoutId: Int) {

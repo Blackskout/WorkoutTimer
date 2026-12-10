@@ -27,6 +27,8 @@ class MiniWorkoutBarViewModel @Inject constructor(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, barState.value != null)
 
+    val hasRunningWorkout: Boolean get() = manager.isRunning
+
     fun abandon() = manager.abandon()
 
     /**

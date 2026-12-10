@@ -24,12 +24,9 @@ fun exerciseSuggestions(query: String, catalog: List<CatalogExercise>): List<Cat
         .map { it.first }
 }
 
-/**
- * Единица упражнения в редакторе — единица записи с тем же ключом. Новое название
- * станет записью в кг (так создаёт её сохранение), поэтому и показывается кг.
- */
-fun unitForName(name: String, catalog: List<CatalogExercise>): ExerciseUnit {
-    if (name.isBlank()) return ExerciseUnit.KG
+/** Точное совпадение блокирует смену единицы сохранённого упражнения. */
+fun catalogUnitForName(name: String, catalog: List<CatalogExercise>): ExerciseUnit? {
+    if (name.isBlank()) return null
     val key = exerciseNameKey(name)
-    return catalog.firstOrNull { exerciseNameKey(it.name) == key }?.unit ?: ExerciseUnit.KG
+    return catalog.firstOrNull { exerciseNameKey(it.name) == key }?.unit
 }

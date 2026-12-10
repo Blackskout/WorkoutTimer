@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import ru.hopes.workouttimer.data.dao.ExerciseDraft
 import ru.hopes.workouttimer.data.dao.LastSessionDuration
 import ru.hopes.workouttimer.data.dao.SessionSetDraft
 import ru.hopes.workouttimer.data.dao.WorkoutDao
@@ -238,30 +239,34 @@ class WorkoutRepositoryImplTest {
     }
 
     private val plateExercise = Exercise(
-        name = "Тяга блока", weight = 5.0, sets = 3, reps = 12, order = 1, extraWeight = 2.5
+        name = "Тяга блока", weight = 5.0, sets = 3, reps = 12, order = 1,
+        unit = ExerciseUnit.PLATE, extraWeight = 2.5
     )
 
     @Test
     fun `addWorkout передаёт в DAO добавку к плите`() = runTest {
         val dao = mockk<WorkoutDao>(relaxed = true)
-        val saved = slot<List<ExerciseEntity>>()
+        val saved = slot<List<ExerciseDraft>>()
         coEvery { dao.insertWorkoutResolvingCatalog(any(), capture(saved)) } returns 1L
         val repo = WorkoutRepositoryImpl(dao, RecordingWidgetUpdater())
 
-        repo.addWorkout(Workout(name = "Спина", exercises = listOf(plateExercise), lastUseAt = 0L))
+        val id = repo.addWorkout(Workout(name = "Спина", exercises = listOf(plateExercise), lastUseAt = 0L))
 
-        assertEquals(2.5, saved.captured.single().extraWeight, 0.0)
+        assertEquals(1, id)
+        assertEquals(ExerciseUnit.PLATE, saved.captured.single().unitIfNew)
+
+        assertEquals(2.5, saved.captured.single().exercise.extraWeight, 0.0)
     }
 
     @Test
     fun `updateWorkout передаёт в DAO добавку к плите`() = runTest {
         val dao = mockk<WorkoutDao>(relaxed = true)
-        val saved = slot<List<ExerciseEntity>>()
+        val saved = slot<List<ExerciseDraft>>()
         coEvery { dao.updateWorkoutResolvingCatalog(any(), any(), capture(saved)) } returns Unit
         val repo = WorkoutRepositoryImpl(dao, RecordingWidgetUpdater())
 
         repo.updateWorkout(Workout(id = 3, name = "Спина", exercises = listOf(plateExercise), lastUseAt = 0L))
 
-        assertEquals(2.5, saved.captured.single().extraWeight, 0.0)
+        assertEquals(2.5, saved.captured.single().exercise.extraWeight, 0.0)
     }
 }

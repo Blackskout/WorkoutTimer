@@ -23,8 +23,9 @@ class FakeWorkoutRepository : WorkoutRepository {
 
     override suspend fun getWorkoutById(id: Int): Workout? = storedWorkout
 
-    override suspend fun addWorkout(workout: Workout) {
+    override suspend fun addWorkout(workout: Workout): Int {
         added += workout
+        return added.size
     }
 
     override suspend fun updateWorkout(workout: Workout) {

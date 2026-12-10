@@ -5,6 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,6 +27,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -97,7 +102,9 @@ fun CreateWorkoutScreen(
     modifier: Modifier = Modifier,
     viewModel: CreateWorkoutViewModel = hiltViewModel(),
     onFinished: () -> Unit,
-    workoutId: Int? = null
+    workoutId: Int? = null,
+    canStart: Boolean = true,
+    onStart: (Int) -> Unit = {}
 ) {
     val state by viewModel.state.collectAsState()
     var editingId by remember { mutableStateOf<Int?>(null) }
@@ -111,13 +118,18 @@ fun CreateWorkoutScreen(
     // заново на каждую перекомпоновку, и вызов onFinished() прямо здесь снимал
     // экран со стека по нескольку раз подряд, утаскивая за собой и предыдущий.
     LaunchedEffect(state.isFinished) {
-        if (state.isFinished) onFinished()
+        if (state.isFinished) {
+            val insertedId = state.startWorkoutId
+            if (insertedId == null) onFinished() else onStart(insertedId)
+        }
     }
 
     if (state.isFinished) return
 
     // Перетаскивание можно потерять одним тапом «назад» — подтверждаем выход.
-    BackHandler(enabled = state.hasUnsavedChanges) { showExitDialog = true }
+    BackHandler(enabled = state.isSaving || state.hasUnsavedChanges) {
+        if (!state.isSaving) showExitDialog = true
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val saveErrorText = stringResource(R.string.create_save_error)
@@ -142,8 +154,32 @@ fun CreateWorkoutScreen(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            if (workoutId == null) {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = ScreenPadding, vertical = 8.dp)
+                ) {
+                    Button(
+                        onClick = { viewModel.processCommand(CreateWorkoutCommand.SaveAndStart) },
+                        enabled = canStart && state.isSaveEnabled,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(if (state.isSaving) R.string.common_saving else R.string.create_save_and_start))
+                    }
+                    if (!canStart) {
+                        Text(
+                            stringResource(R.string.create_start_busy),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            if (!state.isSaving) ExtendedFloatingActionButton(
                 onClick = {
                     viewModel.processCommand(CreateWorkoutCommand.AddExercise())
                     // AddExercise кладёт новое упражнение в конец — открываем его лист.
@@ -169,7 +205,7 @@ fun CreateWorkoutScreen(
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = {
+                IconButton(enabled = !state.isSaving, onClick = {
                     if (state.hasUnsavedChanges) {
                         showExitDialog = true
                     } else {
@@ -219,6 +255,7 @@ fun CreateWorkoutScreen(
                 item(key = "name") {
                     OutlinedTextField(
                         value = state.workoutName,
+                        enabled = !state.isSaving,
                         onValueChange = {
                             viewModel.processCommand(CreateWorkoutCommand.ChangeWorkoutName(it))
                         },
@@ -239,7 +276,7 @@ fun CreateWorkoutScreen(
                         ExerciseRow(
                             item = item,
                             unit = state.unitOf(item),
-                            onClick = { editingId = item.id },
+                            onClick = { if (!state.isSaving) editingId = item.id },
                             dragHandle = {
                                 Icon(
                                     Icons.Default.DragHandle,
@@ -277,6 +314,7 @@ fun CreateWorkoutScreen(
                 item = item,
                 unit = state.unitOf(item),
                 suggestions = state.suggestionsFor(item),
+                canChooseUnit = catalogUnitForName(item.name, state.catalog) == null,
                 onDismiss = {
                     viewModel.processCommand(CreateWorkoutCommand.CloseExercise(id))
                     editingId = null
@@ -371,6 +409,7 @@ private fun ExerciseEditSheet(
     item: ExerciseItem,
     unit: ExerciseUnit,
     suggestions: List<CatalogExercise>,
+    canChooseUnit: Boolean,
     onDismiss: () -> Unit,
     onChange: (ExerciseItem) -> Unit,
     onDelete: () -> Unit
@@ -380,6 +419,7 @@ private fun ExerciseEditSheet(
             item = item,
             unit = unit,
             suggestions = suggestions,
+            canChooseUnit = canChooseUnit,
             onChange = onChange,
             onDelete = onDelete,
             onDone = onDismiss
@@ -389,6 +429,7 @@ private fun ExerciseEditSheet(
 
 // Извлечено из ExerciseEditSheet, чтобы тело листа можно было превьюшить и тестировать
 // без ModalBottomSheet — он требует Window.
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ExerciseEditSheetContent(
     item: ExerciseItem,
@@ -396,7 +437,8 @@ internal fun ExerciseEditSheetContent(
     suggestions: List<CatalogExercise>,
     onChange: (ExerciseItem) -> Unit,
     onDelete: () -> Unit,
-    onDone: () -> Unit
+    onDone: () -> Unit,
+    canChooseUnit: Boolean = false
 ) {
     // TextFieldValue, а не String: после выбора подсказки курсор встаёт в конец
     // названия, а не остаётся там, где кончался набранный кусок.
@@ -448,8 +490,29 @@ internal fun ExerciseEditSheetContent(
             )
         }
 
+        if (canChooseUnit) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ExerciseUnit.entries.forEach { option ->
+                    FilterChip(
+                        selected = unit == option,
+                        onClick = {
+                            if (unit != option) {
+                                val normalized = fitLoadToUnit(item.weight, item.extraWeight, option)
+                                onChange(item.copy(unitIfNew = option, weight = normalized.weight,
+                                    extraWeight = normalized.extraWeight))
+                            }
+                        },
+                        label = {
+                            Text(if (option == ExerciseUnit.PLATE) stringResource(R.string.create_unit_plates)
+                                else unitName(option))
+                        }
+                    )
+                }
+            }
+        }
+
         // WheelPicker запоминает позицию при первом показе, поэтому смена единицы
-        // пересоздаёт ряд барабанов целиком. Единицу редактор показывает, но не меняет.
+        // пересоздаёт ряд барабанов целиком.
         key(unit) {
             WheelRow(
                 modifier = Modifier.padding(vertical = 12.dp),

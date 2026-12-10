@@ -43,7 +43,7 @@ class CatalogDaoTest {
         )
 
     private suspend fun saveWorkout(name: String, vararg exercises: ExerciseEntity): Long =
-        dao.insertWorkoutResolvingCatalog(WorkoutEntity(name = name, lastUseAt = 0), exercises.toList())
+        dao.insertWorkoutResolvingCatalog(WorkoutEntity(name = name, lastUseAt = 0), exercises.map { ExerciseDraft(it, ExerciseUnit.KG) })
 
     private suspend fun catalogId(name: String): Long = dao.findCatalogByKey(exerciseNameKey(name))!!.id
 

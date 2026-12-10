@@ -53,6 +53,7 @@ class CreateWorkoutViewModel @Inject constructor(
     }
 
     fun processCommand(command: CreateWorkoutCommand) {
+        if (_state.value.isSaving || _state.value.isFinished) return
         when (command) {
             is CreateWorkoutCommand.ChangeWorkoutName -> {
                 _state.update { it.copy(workoutName = command.name) }
@@ -124,51 +125,8 @@ class CreateWorkoutViewModel @Inject constructor(
                 }
             }
 
-            CreateWorkoutCommand.Save -> {
-                viewModelScope.launch {
-                    // Нагрузку к единице записи справочника приводит DAO при сохранении:
-                    // здесь единицы нет, связь находится по ключу названия.
-                    val validExercises = _state.value.exercises
-                        .filter { it.name.isNotBlank() }
-                        .mapIndexed { index, ex ->
-                            Exercise(
-                                id = 0,
-                                name = ex.name,
-                                weight = ex.weight,
-                                sets = ex.sets,
-                                reps = ex.reps,
-                                timeMillis = ex.restTimeSeconds * 1000L,
-                                order = index + 1,
-                                note = ex.note,
-                                extraWeight = ex.extraWeight
-                            )
-                        }
-
-                    if (_state.value.workoutName.isNotBlank() && validExercises.isNotEmpty()) {
-                        val workout = Workout(
-                            id = editingWorkoutId ?: 0,
-                            name = _state.value.workoutName,
-                            exercises = validExercises,
-                            // 0 означает «ещё не делали»: при сортировке очереди по
-                            // возрастанию новая тренировка встаёт первой, а не последней.
-                            lastUseAt = editingLastUseAt ?: 0L
-                        )
-
-                        // Транзакция может упасть (например, гонка за UNIQUE справочника):
-                        // редактор остаётся открытым, пользователь видит снекбар.
-                        try {
-                            if (editingWorkoutId != null) updateWorkoutUseCase(workout) else addWorkoutUseCase(workout)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Не удалось сохранить тренировку", e)
-                            _state.update { it.copy(saveFailed = true) }
-                            return@launch
-                        }
-                        _state.update { it.copy(isFinished = true) }
-                    }
-                }
-            }
+            CreateWorkoutCommand.Save -> save(start = false)
+            CreateWorkoutCommand.SaveAndStart -> if (editingWorkoutId == null) save(start = true)
 
             CreateWorkoutCommand.DismissSaveError -> {
                 _state.update { it.copy(saveFailed = false) }
@@ -179,11 +137,55 @@ class CreateWorkoutViewModel @Inject constructor(
             }
         }
 
-        if (command !is CreateWorkoutCommand.Save && command !is CreateWorkoutCommand.Back) {
+        if (command != CreateWorkoutCommand.Save && command != CreateWorkoutCommand.SaveAndStart && command != CreateWorkoutCommand.Back) {
             _state.update { current ->
                 val changed = current.workoutName != savedSnapshot.workoutName ||
                         current.exercises != savedSnapshot.exercises
                 if (current.hasUnsavedChanges == changed) current else current.copy(hasUnsavedChanges = changed)
+            }
+        }
+    }
+
+    private fun save(start: Boolean) {
+        val snapshot = _state.value
+        if (!snapshot.isSaveEnabled) return
+        _state.update { it.copy(isSaving = true, saveFailed = false) }
+        val existingId = editingWorkoutId
+        viewModelScope.launch {
+            val workout = Workout(
+                id = existingId ?: 0,
+                name = snapshot.workoutName,
+                lastUseAt = editingLastUseAt ?: 0L,
+                exercises = snapshot.exercises.filter { it.name.isNotBlank() }.mapIndexed { index, exercise ->
+                    Exercise(
+                        name = exercise.name,
+                        weight = exercise.weight,
+                        sets = exercise.sets,
+                        reps = exercise.reps,
+                        timeMillis = exercise.restTimeSeconds * 1000L,
+                        order = index + 1,
+                        note = exercise.note,
+                        unit = snapshot.unitOf(exercise),
+                        extraWeight = exercise.extraWeight
+                    )
+                }
+            )
+            val insertedId: Int? = try {
+                if (existingId == null) {
+                    addWorkoutUseCase(workout)
+                } else {
+                    updateWorkoutUseCase(workout)
+                    null
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Не удалось сохранить тренировку", e)
+                _state.update { it.copy(isSaving = false, saveFailed = true) }
+                return@launch
+            }
+            _state.update {
+                it.copy(isSaving = false, isFinished = true, startWorkoutId = insertedId.takeIf { start })
             }
         }
     }
@@ -208,7 +210,8 @@ class CreateWorkoutViewModel @Inject constructor(
                                 reps = ex.reps,
                                 restTimeSeconds = (ex.timeMillis / 1000).toInt(),
                                 note = ex.note,
-                                extraWeight = ex.extraWeight
+                                extraWeight = ex.extraWeight,
+                                unitIfNew = ex.unit
                             )
                         },
                         isFinished = false,
@@ -231,6 +234,7 @@ sealed interface CreateWorkoutCommand {
     data class CloseExercise(val id: Int) : CreateWorkoutCommand
     data class MoveExercise(val from: Int, val to: Int) : CreateWorkoutCommand
     data class UpdateExerciseNote(val id: Int, val note: String) : CreateWorkoutCommand
+    data object SaveAndStart : CreateWorkoutCommand
     data object Save : CreateWorkoutCommand
     data object DismissSaveError : CreateWorkoutCommand
     data object Back : CreateWorkoutCommand
@@ -249,21 +253,24 @@ data class ExerciseItem(
     val reps: Int,
     val restTimeSeconds: Int,
     val note: String = "",
-    val extraWeight: Double = 0.0
+    val extraWeight: Double = 0.0,
+    val unitIfNew: ExerciseUnit = ExerciseUnit.KG
 )
 
 data class CreateWorkoutState(
     val workoutName: String = "",
     val exercises: List<ExerciseItem> = emptyList(),
     val isFinished: Boolean = false,
+    val isSaving: Boolean = false,
+    val startWorkoutId: Int? = null,
     val hasUnsavedChanges: Boolean = false,
     val saveFailed: Boolean = false,
     val catalog: List<CatalogExercise> = emptyList()
 ) {
     val isSaveEnabled: Boolean
-        get() = workoutName.isNotBlank() && exercises.any { it.name.isNotBlank() }
+        get() = !isSaving && !isFinished && workoutName.isNotBlank() && exercises.any { it.name.isNotBlank() }
 
     fun suggestionsFor(item: ExerciseItem): List<CatalogExercise> = exerciseSuggestions(item.name, catalog)
 
-    fun unitOf(item: ExerciseItem): ExerciseUnit = unitForName(item.name, catalog)
+    fun unitOf(item: ExerciseItem): ExerciseUnit = catalogUnitForName(item.name, catalog) ?: item.unitIfNew
 }

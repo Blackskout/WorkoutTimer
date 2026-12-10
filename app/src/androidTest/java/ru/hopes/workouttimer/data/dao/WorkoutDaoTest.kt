@@ -39,17 +39,35 @@ class WorkoutDaoTest {
         restTimeMillis = 60_000, orderInWorkout = order, catalogId = 0L
     )
 
-    private fun draft(name: String, unit: ExerciseUnit = ExerciseUnit.KG, weight: Double = 50.0, extra: Double = 0.0) =
-        ExerciseDraft(exercise(name).copy(weight = weight, extraWeight = extra), unit)
+    private fun draft(name: String, unit: ExerciseUnit = ExerciseUnit.KG, weight: Double = 50.0, extra: Double = 0.0, order: Int = 0) =
+        ExerciseDraft(exercise(name, order).copy(weight = weight, extraWeight = extra), unit)
 
     private fun session(workoutId: Long) =
         WorkoutSessionEntity(workoutId = workoutId, startedAt = 1, finishedAt = 2, durationMillis = 1)
 
     @Test
+    fun редактор_сохраняет_новые_единицы_и_уважает_существующие() = runBlocking {
+        dao.findOrCreateCatalog("Присед", ExerciseUnit.KG)
+        val id = dao.insertWorkoutResolvingCatalog(
+            WorkoutEntity(name = "План", lastUseAt = 0),
+            listOf(
+                draft("Тяга", ExerciseUnit.PLATE, weight = 5.0, extra = 2.5),
+                draft("Подтягивания", ExerciseUnit.BODYWEIGHT, order = 1),
+                draft("  присед ", ExerciseUnit.PLATE, extra = 2.5, order = 2)
+            )
+        )
+        val workout = dao.getAllWorkoutsWithExercises().first().single().toDomain()
+        assertEquals(id.toInt(), workout.id)
+        assertEquals(listOf(ExerciseUnit.PLATE, ExerciseUnit.BODYWEIGHT, ExerciseUnit.KG),
+            workout.exercises.map { it.unit })
+        assertEquals(listOf(2.5, 0.0, 0.0), workout.exercises.map { it.extraWeight })
+    }
+
+    @Test
     fun сохранение_находит_одну_запись_для_одинаковых_ключей() = runBlocking {
         val id = dao.insertWorkoutResolvingCatalog(
             WorkoutEntity(name = "Ноги", lastUseAt = 0),
-            listOf(exercise("Присед"), exercise("  присед ", order = 1))
+            listOf(draft("Присед"), draft("  присед ", order = 1))
         )
         val exercises = dao.getAllWorkoutsWithExercises().first()
             .single { it.workout.id.toLong() == id }.exercises.map { it.exercise }
@@ -61,23 +79,23 @@ class WorkoutDaoTest {
 
     @Test
     fun замена_упражнения_удаляет_неиспользуемую_запись_справочника() = runBlocking {
-        val id = dao.insertWorkoutResolvingCatalog(WorkoutEntity(name = "Ноги", lastUseAt = 0), listOf(exercise("Присед")))
-        dao.updateWorkoutResolvingCatalog(id.toInt(), "Ноги", listOf(exercise("Жим ногами")))
+        val id = dao.insertWorkoutResolvingCatalog(WorkoutEntity(name = "Ноги", lastUseAt = 0), listOf(draft("Присед")))
+        dao.updateWorkoutResolvingCatalog(id.toInt(), "Ноги", listOf(draft("Жим ногами")))
         assertEquals(listOf("Жим ногами"), dao.getCatalog().map { it.name })
     }
 
     @Test
     fun запись_с_подходами_не_удаляется_автоочисткой() = runBlocking {
-        val id = dao.insertWorkoutResolvingCatalog(WorkoutEntity(name = "Ноги", lastUseAt = 0), listOf(exercise("Присед")))
+        val id = dao.insertWorkoutResolvingCatalog(WorkoutEntity(name = "Ноги", lastUseAt = 0), listOf(draft("Присед")))
         val catalogId = dao.getCatalog().single().id
         dao.finishSession(session(id), listOf(SessionSetDraft(catalogId, "Присед", 60.0, 0.0, 8, "KG")))
-        dao.updateWorkoutResolvingCatalog(id.toInt(), "Ноги", listOf(exercise("Жим ногами")))
+        dao.updateWorkoutResolvingCatalog(id.toInt(), "Ноги", listOf(draft("Жим ногами")))
         assertEquals(listOf("Жим ногами", "Присед"), dao.getCatalog().map { it.name }.sorted())
     }
 
     @Test
     fun удаление_тренировки_удаляет_упражнения_и_не_трогает_сессии() = runBlocking {
-        val id = dao.insertWorkoutResolvingCatalog(WorkoutEntity(name = "Ноги", lastUseAt = 0), listOf(exercise("Присед")))
+        val id = dao.insertWorkoutResolvingCatalog(WorkoutEntity(name = "Ноги", lastUseAt = 0), listOf(draft("Присед")))
         val catalogId = dao.getCatalog().single().id
         val sessionId = dao.finishSession(session(id), listOf(SessionSetDraft(catalogId, "Присед", 60.0, 0.0, 8, "KG")))
         val workout = dao.getWorkoutById(id.toInt())!!
@@ -89,7 +107,7 @@ class WorkoutDaoTest {
 
     @Test
     fun завершение_с_неизвестным_catalogId_пишет_сессию_и_привязывает_подход_по_названию() = runBlocking {
-        val id = dao.insertWorkoutResolvingCatalog(WorkoutEntity(name = "Ноги", lastUseAt = 0), listOf(exercise("Присед")))
+        val id = dao.insertWorkoutResolvingCatalog(WorkoutEntity(name = "Ноги", lastUseAt = 0), listOf(draft("Присед")))
         val sessionId = dao.finishSession(
             session(id),
             listOf(
@@ -105,7 +123,7 @@ class WorkoutDaoTest {
 
     @Test
     fun подходы_хранятся_в_порядке_записи() = runBlocking {
-        val id = dao.insertWorkoutResolvingCatalog(WorkoutEntity(name = "Ноги", lastUseAt = 0), listOf(exercise("Присед")))
+        val id = dao.insertWorkoutResolvingCatalog(WorkoutEntity(name = "Ноги", lastUseAt = 0), listOf(draft("Присед")))
         val catalogId = dao.getCatalog().single().id
         val sessionId = dao.finishSession(
             session(id),
@@ -148,7 +166,7 @@ class WorkoutDaoTest {
     @Test
     fun единица_упражнения_читается_из_справочника() = runBlocking {
         dao.findOrCreateCatalog("Тяга блока", ExerciseUnit.PLATE)
-        dao.insertWorkoutResolvingCatalog(WorkoutEntity(name = "Спина", lastUseAt = 0), listOf(exercise("тяга блока")))
+        dao.insertWorkoutResolvingCatalog(WorkoutEntity(name = "Спина", lastUseAt = 0), listOf(draft("тяга блока")))
 
         val row = dao.getAllWorkoutsWithExercises().first().single()
         assertEquals("PLATE", row.exercises.single().catalog?.unit)
@@ -160,7 +178,7 @@ class WorkoutDaoTest {
         dao.findOrCreateCatalog("Тяга блока", ExerciseUnit.PLATE)
         dao.insertWorkoutResolvingCatalog(
             WorkoutEntity(name = "Спина", lastUseAt = 0),
-            listOf(exercise("Тяга блока").copy(weight = 60.0, extraWeight = 2.3))
+            listOf(draft("Тяга блока", weight = 60.0, extra = 2.3))
         )
 
         val saved = savedTemplate()
@@ -172,7 +190,7 @@ class WorkoutDaoTest {
     fun сохранение_в_запись_кг_обнуляет_добавку() = runBlocking {
         dao.insertWorkoutResolvingCatalog(
             WorkoutEntity(name = "Ноги", lastUseAt = 0),
-            listOf(exercise("Присед").copy(extraWeight = 2.5))
+            listOf(draft("Присед", extra = 2.5))
         )
 
         val saved = savedTemplate()
@@ -185,11 +203,11 @@ class WorkoutDaoTest {
         dao.findOrCreateCatalog("Тяга блока", ExerciseUnit.PLATE)
         val id = dao.insertWorkoutResolvingCatalog(
             WorkoutEntity(name = "Спина", lastUseAt = 0),
-            listOf(exercise("Тяга блока").copy(weight = 5.0, extraWeight = 2.0))
+            listOf(draft("Тяга блока", weight = 5.0, extra = 2.0))
         )
         dao.updateWorkoutResolvingCatalog(
             id.toInt(), "Спина",
-            listOf(exercise("Тяга блока").copy(weight = 6.0, extraWeight = 2.0))
+            listOf(draft("Тяга блока", weight = 6.0, extra = 2.0))
         )
 
         val saved = savedTemplate()
