@@ -2,6 +2,7 @@ package ru.hopes.workouttimer.presentation.screen.workoutExecution
 
 import android.content.res.Resources
 import android.os.SystemClock
+import ru.hopes.workouttimer.presentation.session.SessionExercise
 import ru.hopes.workouttimer.presentation.session.WorkoutExecutionState
 import ru.hopes.workouttimer.presentation.session.WorkoutSessionManager
 import androidx.activity.compose.BackHandler
@@ -107,6 +108,7 @@ fun WorkoutExecutionScreen(
     var weightSheetFocus by remember { mutableStateOf(WeightRepsFocus.WEIGHT) }
     var showExitDialog by remember { mutableStateOf(false) }
     var showFinishDialog by remember { mutableStateOf(false) }
+    var skipAndFinishIndex by remember { mutableStateOf<Int?>(null) }
     var showExercisePicker by remember { mutableStateOf(false) }
     var showSupersetPicker by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
@@ -409,66 +411,24 @@ fun WorkoutExecutionScreen(
                 modifier = Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)
             )
             chrome.exercises.forEachIndexed { index, row ->
-                val isCurrent = index == chrome.exerciseIndex
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            viewModel.moveToExercise(index)
-                            showExercisePicker = false
-                        }
-                        .padding(horizontal = ScreenPadding, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${index + 1}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    // Название с пометкой занимает всё место, счётчик — у правого края.
-                    Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = row.exercise.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = when {
-                                isCurrent -> MaterialTheme.colorScheme.primary
-                                row.isDone -> MaterialTheme.colorScheme.onSurfaceVariant
-                                else -> MaterialTheme.colorScheme.onSurface
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        // Пара суперсета: у обоих номер напарника.
-                        chrome.partnerOf(index)?.let { partner ->
-                            Text(
-                                text = stringResource(R.string.execution_superset_label, partner + 1),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(start = 8.dp)
-                            )
-                        }
-                        // Добавленные «+ в сегодняшнюю» стоят в конце списка с пометкой.
-                        if (row.addedToday) {
-                            Text(
-                                text = stringResource(R.string.execution_added_today),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 8.dp)
-                            )
+                val partner = chrome.partnerOf(index)?.takeUnless { chrome.exercises[it].isSkipped }
+                ExercisePickerRow(
+                    row = row,
+                    position = index + 1,
+                    isCurrent = index == chrome.exerciseIndex,
+                    partnerPosition = partner?.plus(1),
+                    onSelect = {
+                        viewModel.moveToExercise(index)
+                        showExercisePicker = false
+                    },
+                    onToggleSkip = {
+                        if (row.isSkipped) {
+                            viewModel.restoreExercise(index)
+                        } else if (viewModel.skipExercise(index)) {
+                            skipAndFinishIndex = index
                         }
                     }
-                    // Начатое, но не доделанное: видно, сколько подходов уже есть.
-                    if (row.doneSets > 0 && !row.isDone) {
-                        Text(
-                            text = "${row.doneSets}/${row.exercise.sets}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 8.dp)
-                        )
-                    }
-                }
+                )
             }
         }
     }
@@ -579,6 +539,25 @@ fun WorkoutExecutionScreen(
         )
     }
 
+    skipAndFinishIndex?.let { index ->
+        val exercise = chrome.exercises[index].exercise
+        AlertDialog(
+            onDismissRequest = { skipAndFinishIndex = null },
+            title = { Text(stringResource(R.string.execution_skip_last_title)) },
+            text = { Text(stringResource(R.string.execution_skip_last_message, exercise.name)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    skipAndFinishIndex = null
+                    showExercisePicker = false
+                    viewModel.confirmSkipAndFinish(index)
+                }) { Text(stringResource(R.string.execution_skip_last_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { skipAndFinishIndex = null }) { Text(stringResource(R.string.common_cancel)) }
+            }
+        )
+    }
+
     if (showFinishDialog) {
         AlertDialog(
             onDismissRequest = { showFinishDialog = false },
@@ -594,6 +573,101 @@ fun WorkoutExecutionScreen(
                 TextButton(onClick = { showFinishDialog = false }) { Text(stringResource(R.string.common_cancel)) }
             }
         )
+    }
+}
+
+@Composable
+private fun ExercisePickerRow(
+    row: SessionExercise,
+    position: Int,
+    isCurrent: Boolean,
+    partnerPosition: Int?,
+    onSelect: () -> Unit,
+    onToggleSkip: () -> Unit
+) {
+    var showActions by remember { mutableStateOf(false) }
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenPadding),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(enabled = !row.isSkipped, onClick = onSelect)
+                .heightIn(min = 48.dp)
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = position.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                color = secondary,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = row.exercise.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = when {
+                        row.isSkipped || row.isDone -> secondary
+                        isCurrent -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                when {
+                    row.isSkipped -> Text(
+                        text = stringResource(R.string.execution_exercise_skipped),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = secondary
+                    )
+                    row.addedToday -> Text(
+                        text = stringResource(R.string.execution_added_today),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = secondary
+                    )
+                }
+            }
+            if (!row.isSkipped && partnerPosition != null) {
+                Text(
+                    text = stringResource(R.string.execution_superset_label, partnerPosition),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+            if (!row.isDone) {
+                Text(
+                    text = "${row.doneSets}/${row.exercise.sets}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = secondary,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+        }
+        if (!row.isDone) {
+            Box {
+                IconButton(onClick = { showActions = true }, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        Icons.Default.MoreVert,
+                        contentDescription = stringResource(R.string.execution_exercise_actions, row.exercise.name),
+                        tint = secondary
+                    )
+                }
+                DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                    val action = if (row.isSkipped) R.string.execution_exercise_restore else R.string.execution_exercise_skip_today
+                    DropdownMenuItem(
+                        text = { Text(stringResource(action)) },
+                        onClick = {
+                            showActions = false
+                            onToggleSkip()
+                        }
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -73,6 +73,13 @@
     <string name="execution_eta">Прошло %1$s · осталось ≈ %2$s (%3$s)</string>
     <string name="execution_skip_transition">Пропустить переход</string>
     <string name="execution_exercises">Упражнения</string>
+    <string name="execution_exercise_actions">Действия: %1$s</string>
+    <string name="execution_exercise_skip_today">Пропустить сегодня</string>
+    <string name="execution_exercise_skipped">Пропущено</string>
+    <string name="execution_exercise_restore">Вернуть в тренировку</string>
+    <string name="execution_skip_last_title">Пропустить и завершить?</string>
+    <string name="execution_skip_last_message">«%1$s» — последнее упражнение с оставшимися подходами.</string>
+    <string name="execution_skip_last_confirm">Пропустить и завершить</string>
     <string name="execution_exit_title">Выйти из тренировки?</string>
     <string name="execution_exit_message">Прогресс не будет сохранён.</string>
     <string name="execution_finish_title">Завершить тренировку?</string>

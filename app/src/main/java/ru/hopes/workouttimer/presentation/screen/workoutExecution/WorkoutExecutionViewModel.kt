@@ -81,6 +81,14 @@ class WorkoutExecutionViewModel @Inject constructor(
 
     fun moveToExercise(index: Int) = manager.moveToExercise(index)
 
+    fun skipExercise(index: Int) = manager.skipExercise(index)
+
+    fun confirmSkipAndFinish(index: Int) {
+        manager.skipExercise(index, confirmFinish = true)
+    }
+
+    fun restoreExercise(index: Int) = manager.restoreExercise(index)
+
     fun pairWith(index: Int) = manager.pairWith(index)
 
     fun unpair() = manager.unpair()
@@ -123,8 +131,10 @@ data class ExecutionChrome(
     val supersetCandidates: List<Int>
         get() {
             val current = exercises.getOrNull(exerciseIndex) ?: return emptyList()
-            if (current.isDone || partnerOf(exerciseIndex) != null) return emptyList()
-            return exercises.indices.filter { it != exerciseIndex && !exercises[it].isDone && partnerOf(it) == null }
+            if (!current.hasRemainingSets || partnerOf(exerciseIndex) != null) return emptyList()
+            return exercises.indices.filter {
+                it != exerciseIndex && exercises[it].hasRemainingSets && partnerOf(it) == null
+            }
         }
 }
 

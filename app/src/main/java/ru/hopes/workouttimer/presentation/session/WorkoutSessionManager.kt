@@ -291,20 +291,23 @@ class WorkoutSessionManager @Inject constructor(
     }
 
     internal fun onRestFinished() {
-        val previous = present?.phase as? WorkoutExecutionState.Rest
+        val current = present
+        val previous = current?.phase as? WorkoutExecutionState.Rest
         timerJob?.cancel()
         notifications.stopNotification()
-        soundPlayer.playSound(R.raw.timer)
-        vibrationManager.vibrate()
         wakeLockHelper.release()
 
-        if (previous != null && !workoutAlerts.isAppInForeground()) {
-            notifications.showRestFinishedNotification(
-                exerciseName = previous.exercise.name,
-                currentSet = previous.currentSet,
-                totalSets = previous.totalSets,
-                isTransition = previous.isTransition
-            )
+        if (current?.isFinishing != true) {
+            soundPlayer.playSound(R.raw.timer)
+            vibrationManager.vibrate()
+            if (previous != null && !workoutAlerts.isAppInForeground()) {
+                notifications.showRestFinishedNotification(
+                    exerciseName = previous.exercise.name,
+                    currentSet = previous.currentSet,
+                    totalSets = previous.totalSets,
+                    isTransition = previous.isTransition
+                )
+            }
         }
 
         updatePresent { current ->
@@ -388,7 +391,7 @@ class WorkoutSessionManager @Inject constructor(
         val pair = current.supersetOf(index) ?: return false
         val partnerIndex = if (index == pair.lead) pair.second else pair.lead
         val partner = current.exercises[partnerIndex]
-        if (partner.isDone) return false
+        if (!partner.hasRemainingSets) return false
         val isTransition = index == pair.lead
         val restMillis = if (isTransition) {
             TRANSITION_MILLIS
@@ -439,26 +442,33 @@ class WorkoutSessionManager @Inject constructor(
         }
     }
 
-    private fun finishSession(current: WorkoutSession.Present) {
+    private fun finishSession(current: WorkoutSession.Present, skippedIndex: Int? = null) {
         val sessionId = current.sessionId
         val workoutId = current.workoutId
         // isFinishing поднимается синхронно, до записи: второй тап его уже видит.
         // Сессия уходит в БД — вернуть подход уже нельзя (экран спрашивал подтверждение).
-        setSession(current.copy(isFinishing = true, restOver = false, undo = null))
-        finishPending = true
+        setSession(current.copy(
+            isFinishing = true,
+            restOver = false,
+            undo = if (skippedIndex == null) null else current.undo
+        ))
+        if (skippedIndex == null) finishPending = true
         val startedAt = sessionStartedAt
         val sets = _recordedSets.toList()
+        val shouldSave = skippedIndex == null || sets.isNotEmpty()
         scope.launch {
             val finishedAt = System.currentTimeMillis()
             val durationMillis = (finishedAt - startedAt - excludedIdleMillis).coerceAtLeast(0L)
             try {
-                finishWorkoutSessionUseCase(
-                    workoutId = workoutId,
-                    startedAt = startedAt,
-                    finishedAt = finishedAt,
-                    durationMillis = durationMillis,
-                    sets = sets
-                )
+                if (shouldSave) {
+                    finishWorkoutSessionUseCase(
+                        workoutId = workoutId,
+                        startedAt = startedAt,
+                        finishedAt = finishedAt,
+                        durationMillis = durationMillis,
+                        sets = sets
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -478,12 +488,23 @@ class WorkoutSessionManager @Inject constructor(
                 // Finished — раньше updateLastUseAt(): тот дёргает перерисовку виджета (биндер,
                 // DataStore, композиция Glance), и экран ждал бы её. Порядок «сессия раньше
                 // updateLastUseAt()» сохраняется: виджет берёт длительность из последней сессии.
-                updatePresent {
-                    it.copy(phase = WorkoutExecutionState.Finished(durationMillis), isFinishing = false)
+                if (skippedIndex != null && isRestTimerActive) {
+                    timerJob?.cancel()
+                    wakeLockHelper.release()
+                    notifications.stopNotification()
+                }
+                updatePresent { latest ->
+                    val completed = if (skippedIndex == null) latest else latest.withExerciseSkipped(skippedIndex, true)
+                    completed.copy(
+                        phase = WorkoutExecutionState.Finished(durationMillis),
+                        isFinishing = false,
+                        restOver = false,
+                        undo = null
+                    )
                 }
                 scheduleIdleReminderIfActive()
             }
-            workoutRepository.updateLastUseAt(workoutId)
+            if (shouldSave) workoutRepository.updateLastUseAt(workoutId)
         }
     }
 
@@ -527,7 +548,54 @@ class WorkoutSessionManager @Inject constructor(
     fun moveToExercise(index: Int) {
         val current = present ?: return
         val target = current.exercises.getOrNull(index) ?: return
+        if (current.isFinishing || !current.phase.isInProgress || target.isSkipped) return
         registerInteraction()
+        selectExercise(current, index)
+    }
+
+    /** Возвращает true, если вместо пропуска нужно показать подтверждение завершения. */
+    fun skipExercise(index: Int, confirmFinish: Boolean = false): Boolean {
+        val current = present ?: return false
+        if (current.isFinishing || !current.phase.isInProgress) return false
+        if (current.exercises.getOrNull(index)?.hasRemainingSets != true) return false
+
+        val updated = current.withExerciseSkipped(index, true)
+        val next = updated.nextUnfinishedIndex()
+        if (next == null && !updated.exercises[updated.exerciseIndex].hasRemainingSets) {
+            if (!confirmFinish) return true
+            registerInteraction()
+            // До успешной записи сохраняем исходное состояние: при сбое можно повторить пропуск.
+            finishSession(current, skippedIndex = index)
+            return false
+        }
+
+        registerInteraction()
+        if (index == current.exerciseIndex && next != null) {
+            selectExercise(updated, next)
+        } else {
+            setSession(updated.copy(undo = updated.undo?.takeUnless { it.exerciseIndex == index }))
+            scheduleIdleReminderIfActive()
+        }
+        return false
+    }
+
+    fun restoreExercise(index: Int) {
+        val current = present ?: return
+        if (current.isFinishing || !current.phase.isInProgress) return
+        if (current.exercises.getOrNull(index)?.isSkipped != true) return
+        registerInteraction()
+        setSession(current.withExerciseSkipped(index, false))
+        scheduleIdleReminderIfActive()
+    }
+
+    private fun WorkoutSession.Present.withExerciseSkipped(index: Int, skipped: Boolean): WorkoutSession.Present {
+        val updated = exercises.toMutableList()
+        updated[index] = updated[index].copy(isSkipped = skipped)
+        return copy(exercises = updated)
+    }
+
+    private fun selectExercise(current: WorkoutSession.Present, index: Int) {
+        val target = current.exercises[index]
         // Ушли с последнего подхода — следующий закрытый подход записывается заново.
         finishPending = false
         val rest = current.phase as? WorkoutExecutionState.Rest
@@ -565,7 +633,7 @@ class WorkoutSessionManager @Inject constructor(
         if (current.isFinishing || !current.phase.isInProgress) return false
         val lead = current.exerciseIndex
         val target = current.exercises.getOrNull(index) ?: return false
-        if (index == lead || target.isDone || current.exercises[lead].isDone) return false
+        if (index == lead || !target.hasRemainingSets || !current.exercises[lead].hasRemainingSets) return false
         if (current.supersetOf(lead) != null || current.supersetOf(index) != null) return false
         registerInteraction()
         setSession(current.copy(supersets = current.supersets + Superset(lead = lead, second = index)))
@@ -706,7 +774,7 @@ class WorkoutSessionManager @Inject constructor(
     /** Следующее несделанное после текущего, с переходом в начало списка; текущее не в счёт. */
     private fun WorkoutSession.Present.nextUnfinishedIndex(): Int? {
         val after = (exerciseIndex + 1..exercises.lastIndex) + (0 until exerciseIndex)
-        return after.firstOrNull { !exercises[it].isDone }
+        return after.firstOrNull { exercises[it].hasRemainingSets }
     }
 
     private fun setSession(value: WorkoutSession) {

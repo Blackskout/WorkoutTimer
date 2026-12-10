@@ -9,9 +9,11 @@ data class SessionExercise(
     /** Копия из другой тренировки («+ в сегодняшнюю»): правки не пишутся в БД. */
     val addedToday: Boolean = false,
     /** Сколько подходов сделано: наибольший закрытый номер подхода, повтор его не растит. */
-    val doneSets: Int = 0
+    val doneSets: Int = 0,
+    val isSkipped: Boolean = false
 ) {
     val isDone: Boolean get() = doneSets >= exercise.sets
+    val hasRemainingSets: Boolean get() = !isDone && !isSkipped
 
     /** С какого подхода продолжать: начатое — со следующего, сделанное — повтор с первого. */
     val nextSet: Int get() = if (isDone) 1 else doneSets + 1
