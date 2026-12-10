@@ -21,6 +21,7 @@ internal fun setsLeftOf(exercises: List<SessionExercise>, currentIndex: Int, pha
         else -> return exercises.map { 0 }
     }
     return exercises.mapIndexed { index, row ->
+        if (row.isSkipped) return@mapIndexed 0
         val left = if (index == currentIndex) row.exercise.sets - currentSet + 1 else row.exercise.sets - row.doneSets
         left.coerceAtLeast(0)
     }

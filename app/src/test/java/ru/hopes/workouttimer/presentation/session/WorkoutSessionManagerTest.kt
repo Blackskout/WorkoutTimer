@@ -1406,6 +1406,170 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
+    fun `skipping the current exercise keeps the rest deadline and restoring keeps its completed sets`() = runManagerTest {
+        val manager = managerWith(
+            workoutOf(ex(1, "Жим", sets = 3).copy(timeMillis = 60_000), ex(2, "Тяга", sets = 2))
+        )
+        manager.start(1)
+        manager.onExerciseFinished()
+        val deadline = slot<Long>()
+        verify(exactly = 1) { notifications.startNotification("Жим", 2, 3, capture(deadline)) }
+
+        assertFalse(manager.skipExercise(0))
+
+        assertTrue(manager.snapshot.exercises[0].isSkipped)
+        assertEquals(listOf(1, 0), manager.doneSets)
+        assertEquals("Тяга", manager.rest.exercise.name)
+        assertEquals(2, manager.workoutEta()?.remainingSets)
+        assertTrue(manager.isRestTimerActive)
+        verify(exactly = 1) { notifications.updateNotification("Тяга", 1, 2, deadline.captured) }
+        verify(exactly = 0) { notifications.stopNotification() }
+
+        manager.moveToExercise(0)
+        assertEquals("Тяга", manager.rest.exercise.name)
+        manager.restoreExercise(0)
+        assertFalse(manager.snapshot.exercises[0].isSkipped)
+        assertEquals(4, manager.workoutEta()?.remainingSets)
+        manager.moveToExercise(0)
+        assertEquals(2, manager.rest.currentSet)
+        assertEquals(1, manager.recordedSets.size)
+        verify(exactly = 1) { notifications.updateNotification("Жим", 2, 3, deadline.captured) }
+    }
+
+    @Test
+    fun `skipping a different exercise leaves the current rest and skips it in automatic order`() = runManagerTest {
+        val manager = managerWith(
+            workoutOf(ex(1, "Жим", sets = 2), ex(2, "Тяга", sets = 2), ex(3, "Присед", sets = 2))
+        )
+        manager.start(1)
+        manager.onExerciseFinished()
+
+        assertFalse(manager.skipExercise(1))
+
+        assertEquals("Жим", manager.rest.exercise.name)
+        assertTrue(manager.isRestTimerActive)
+        verify(exactly = 0) { notifications.updateNotification(any(), any(), any(), any()) }
+        verify(exactly = 0) { notifications.stopNotification() }
+
+        manager.skipRest()
+        manager.onExerciseFinished()
+        assertEquals("Присед", manager.rest.exercise.name)
+    }
+
+    @Test
+    fun `skipping the last exercise requires confirmation and saves only actual sets`() = runManagerTest {
+        val finish = mockk<FinishWorkoutSessionUseCase>()
+        val sets = slot<List<RecordedSet>>()
+        coEvery { finish(any(), any(), any(), any(), capture(sets)) } returns Unit
+        val manager = managerWith(workoutOf(ex(1, "Жим", sets = 3)), finish = finish)
+        manager.start(1)
+        manager.onExerciseFinished()
+
+        assertTrue(manager.skipExercise(0))
+        assertFalse(manager.snapshot.exercises[0].isSkipped)
+        assertTrue(manager.isRestTimerActive)
+        coVerify(exactly = 0) { finish(any(), any(), any(), any(), any()) }
+
+        manager.skipExercise(0, confirmFinish = true)
+
+        assertTrue(manager.phase is WorkoutExecutionState.Finished)
+        assertTrue(manager.snapshot.exercises[0].isSkipped)
+        assertFalse(manager.isRestTimerActive)
+        assertEquals(listOf("Жим"), sets.captured.map { it.exerciseName })
+    }
+
+    @Test
+    fun `skipping the only unfinished exercise while viewing a completed one requires confirmation`() = runManagerTest {
+        val finish = mockk<FinishWorkoutSessionUseCase>(relaxed = true)
+        val manager = managerWith(workoutOf(ex(1, "Жим", sets = 1), ex(2, "Тяга", sets = 2)), finish = finish)
+        manager.start(1)
+        manager.onExerciseFinished()
+        manager.moveToExercise(0)
+
+        assertTrue(manager.skipExercise(1))
+        assertFalse(manager.snapshot.exercises[1].isSkipped)
+        assertTrue(manager.isRestTimerActive)
+        coVerify(exactly = 0) { finish(any(), any(), any(), any(), any()) }
+
+        manager.skipExercise(1, confirmFinish = true)
+
+        assertTrue(manager.phase is WorkoutExecutionState.Finished)
+        assertEquals(listOf(1, 0), manager.doneSets)
+        coVerify(exactly = 1) { finish(any(), any(), any(), any(), match { it.size == 1 }) }
+    }
+
+    @Test
+    fun `skipping all exercises before the first set does not save an empty workout`() = runManagerTest {
+        val finish = mockk<FinishWorkoutSessionUseCase>(relaxed = true)
+        val manager = managerWith(singleSetWorkout(), finish = finish)
+        manager.start(1)
+
+        assertTrue(manager.skipExercise(0))
+        manager.skipExercise(0, confirmFinish = true)
+
+        assertTrue(manager.phase is WorkoutExecutionState.Finished)
+        coVerify(exactly = 0) { finish(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `failed skip and finish keeps the current exercise and retry does not duplicate sets`() = runManagerTest {
+        val finish = mockk<FinishWorkoutSessionUseCase>()
+        val savedSets = mutableListOf<List<RecordedSet>>()
+        coEvery { finish(any(), any(), any(), any(), capture(savedSets)) } throws IllegalStateException() andThen Unit
+        val manager = managerWith(workoutOf(ex(1, "Жим", sets = 3)), finish = finish)
+        manager.start(1)
+        manager.onExerciseFinished()
+
+        manager.skipExercise(0, confirmFinish = true)
+        assertTrue(manager.finishError.value)
+        assertTrue(manager.isRestTimerActive)
+        assertFalse(manager.snapshot.exercises[0].isSkipped)
+
+        manager.skipExercise(0, confirmFinish = true)
+        assertTrue(manager.phase is WorkoutExecutionState.Finished)
+        assertEquals(listOf(listOf("Жим"), listOf("Жим")), savedSets.map { list -> list.map { it.exerciseName } })
+    }
+
+    @Test
+    fun `rest can expire silently while the final skip is being saved`() = runManagerTest {
+        val finish = mockk<FinishWorkoutSessionUseCase>()
+        val saved = CompletableDeferred<Unit>()
+        coEvery { finish(any(), any(), any(), any(), any()) } coAnswers { saved.await() }
+        val manager = managerWith(workoutOf(ex(1, "Жим", sets = 3)), finish = finish)
+        manager.start(1)
+        manager.onExerciseFinished()
+
+        manager.skipExercise(0, confirmFinish = true)
+        assertTrue(manager.snapshot.isFinishing)
+        manager.onRestFinished()
+
+        verify(exactly = 0) { soundPlayer.playSound(any()) }
+        verify(exactly = 0) { vibrationManager.vibrate() }
+        verify(exactly = 0) { notifications.showRestFinishedNotification(any(), any(), any(), any()) }
+
+        saved.complete(Unit)
+        assertTrue(manager.phase is WorkoutExecutionState.Finished)
+    }
+
+    @Test
+    fun `a skipped superset partner is bypassed until restored`() = runManagerTest {
+        val manager = managerWith(supersetWorkout())
+        manager.start(1)
+        assertTrue(manager.pairWith(1))
+        assertFalse(manager.skipExercise(1))
+
+        manager.onExerciseFinished()
+        assertEquals("Бицепс", manager.rest.exercise.name)
+        assertFalse(manager.rest.isTransition)
+
+        manager.restoreExercise(1)
+        manager.skipRest()
+        manager.onExerciseFinished()
+        assertEquals("Икры", manager.rest.exercise.name)
+        assertTrue(manager.rest.isTransition)
+    }
+
+    @Test
     fun `idle delivery uses the active set and abandon cancels future delivery`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
