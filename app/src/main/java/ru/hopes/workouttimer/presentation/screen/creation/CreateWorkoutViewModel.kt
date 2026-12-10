@@ -16,6 +16,7 @@ import ru.hopes.workouttimer.domain.model.CatalogExercise
 import ru.hopes.workouttimer.domain.model.Exercise
 import ru.hopes.workouttimer.domain.model.ExerciseUnit
 import ru.hopes.workouttimer.domain.model.Workout
+import ru.hopes.workouttimer.domain.model.exerciseNameKey
 import ru.hopes.workouttimer.domain.usecase.AddWorkoutUseCase
 import ru.hopes.workouttimer.domain.usecase.GetWorkoutByIdUseCase
 import ru.hopes.workouttimer.domain.usecase.ObserveCatalogUseCase
@@ -267,8 +268,19 @@ data class CreateWorkoutState(
     val saveFailed: Boolean = false,
     val catalog: List<CatalogExercise> = emptyList()
 ) {
+    val conflictingExerciseIds: Set<Int> by lazy {
+        val existingKeys = catalog.mapTo(mutableSetOf()) { exerciseNameKey(it.name) }
+        exercises.filter { it.name.isNotBlank() }
+            .groupBy { exerciseNameKey(it.name) }
+            .filter { (key, rows) ->
+                key !in existingKeys && rows.any { it.unitIfNew != rows.first().unitIfNew }
+            }
+            .values.flatten().mapTo(mutableSetOf()) { it.id }
+    }
+
     val isSaveEnabled: Boolean
-        get() = !isSaving && !isFinished && workoutName.isNotBlank() && exercises.any { it.name.isNotBlank() }
+        get() = !isSaving && !isFinished && workoutName.isNotBlank() &&
+            exercises.any { it.name.isNotBlank() } && conflictingExerciseIds.isEmpty()
 
     fun suggestionsFor(item: ExerciseItem): List<CatalogExercise> = exerciseSuggestions(item.name, catalog)
 

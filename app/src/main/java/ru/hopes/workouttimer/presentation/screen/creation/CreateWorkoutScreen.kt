@@ -270,12 +270,20 @@ fun CreateWorkoutScreen(
                         text = stringResource(R.string.create_exercises_header, state.exercises.size),
                         modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
                     )
+                    if (state.conflictingExerciseIds.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.create_unit_conflict_help),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
                 itemsIndexed(state.exercises, key = { _, item -> item.id }) { _, item ->
                     ReorderableItem(reorderState, key = item.id) { _ ->
                         ExerciseRow(
                             item = item,
                             unit = state.unitOf(item),
+                            hasUnitConflict = item.id in state.conflictingExerciseIds,
                             onClick = { if (!state.isSaving) editingId = item.id },
                             dragHandle = {
                                 Icon(
@@ -360,6 +368,7 @@ private fun ExerciseRow(
     item: ExerciseItem,
     unit: ExerciseUnit,
     onClick: () -> Unit,
+    hasUnitConflict: Boolean = false,
     dragHandle: @Composable () -> Unit
 ) {
     val shape = MaterialTheme.shapes.medium
@@ -400,6 +409,13 @@ private fun ExerciseRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (hasUnitConflict) {
+                Text(
+                    text = stringResource(R.string.create_unit_conflict_row),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
         }
     }
 }

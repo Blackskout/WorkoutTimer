@@ -65,6 +65,56 @@ class CreateWorkoutViewModelTest {
     }
 
     @Test
+    fun `normalized duplicate names with different new units block both saves until corrected`() = runTest(dispatcher) {
+        val add = mockk<AddWorkoutUseCase>()
+        coEvery { add(any()) } returns 42
+        val vm = viewModel(add = add)
+        vm.processCommand(CreateWorkoutCommand.ChangeWorkoutName("План"))
+        val first = vm.exerciseNamed("Тяга лёжа").copy(unitIfNew = ExerciseUnit.PLATE, weight = 5.0)
+        val second = vm.exerciseNamed("  ТЯГА  ЛЕЖА ").copy(weight = 40.0)
+        vm.processCommand(CreateWorkoutCommand.UpdateExercise(first.id, first))
+        vm.processCommand(CreateWorkoutCommand.UpdateExercise(second.id, second))
+
+        vm.processCommand(CreateWorkoutCommand.Save)
+        vm.processCommand(CreateWorkoutCommand.SaveAndStart)
+        testScheduler.advanceUntilIdle()
+        coVerify(exactly = 0) { add(any()) }
+        assertFalse(vm.state.value.isSaveEnabled)
+        assertEquals(40.0, vm.state.value.exercises.last().weight, 0.0)
+
+        vm.processCommand(CreateWorkoutCommand.UpdateExercise(first.id, first.copy(unitIfNew = ExerciseUnit.KG)))
+        assertTrue(vm.state.value.isSaveEnabled)
+        vm.processCommand(CreateWorkoutCommand.SaveAndStart)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(42, vm.state.value.startWorkoutId)
+        coVerify(exactly = 1) {
+            add(match { workout ->
+                workout.exercises.map { it.unit } == listOf(ExerciseUnit.KG, ExerciseUnit.KG) &&
+                    workout.exercises.last().weight == 40.0
+            })
+        }
+    }
+
+    @Test
+    fun `existing catalog unit wins over draft units for normalized duplicates`() = runTest(dispatcher) {
+        val add = mockk<AddWorkoutUseCase>()
+        coEvery { add(any()) } returns 42
+        val vm = viewModel(add = add, catalog = catalog)
+        testScheduler.runCurrent()
+        vm.processCommand(CreateWorkoutCommand.ChangeWorkoutName("План"))
+        val first = vm.exerciseNamed("Жим лёжа").copy(unitIfNew = ExerciseUnit.PLATE)
+        vm.processCommand(CreateWorkoutCommand.UpdateExercise(first.id, first))
+        vm.exerciseNamed(" ЖИМ  ЛЕЖА ")
+
+        assertTrue(vm.state.value.isSaveEnabled)
+        vm.processCommand(CreateWorkoutCommand.Save)
+        testScheduler.advanceUntilIdle()
+
+        coVerify(exactly = 1) { add(match { it.exercises.map { row -> row.unit } == listOf(ExerciseUnit.KG, ExerciseUnit.KG) }) }
+    }
+
+    @Test
     fun `save and start returns the inserted ID and ignores a second submit`() = runTest(dispatcher) {
         val add = mockk<AddWorkoutUseCase>()
         val inserted = kotlinx.coroutines.CompletableDeferred<Int>()

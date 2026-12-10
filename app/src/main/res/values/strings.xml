@@ -151,6 +151,8 @@
     <string name="preview_error_load">Не удалось загрузить тренировку</string>
 
     <!-- Создание и редактирование тренировки -->
+    <string name="create_unit_conflict_help">У одноимённых новых упражнений разные единицы. Откройте отмеченные строки и выберите одну единицу для всех или измените название.</string>
+    <string name="create_unit_conflict_row">Разные единицы у одноимённых строк</string>
     <string name="create_save_error">Не удалось сохранить тренировку</string>
     <string name="create_fab_exercise">Упражнение</string>
     <string name="create_title_new">Новая тренировка</string>
