@@ -303,8 +303,8 @@ class TimerNotificationService : Service() {
         const val EXTRA_TRANSITION = "transition"
 
         // Снимаются вне сервиса (WorkoutAlerts), поэтому видны снаружи.
-        const val FINISHED_NOTIFICATION_ID = 2
-        const val IDLE_REMINDER_NOTIFICATION_ID = 3
+        const val FINISHED_NOTIFICATION_ID = WorkoutAlerts.FINISHED_NOTIFICATION_ID
+        const val IDLE_REMINDER_NOTIFICATION_ID = WorkoutAlerts.IDLE_REMINDER_NOTIFICATION_ID
     }
 }
 

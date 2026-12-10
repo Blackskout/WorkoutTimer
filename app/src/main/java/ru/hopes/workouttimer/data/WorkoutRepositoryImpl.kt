@@ -7,7 +7,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import ru.hopes.workouttimer.data.dao.SessionSetDraft
 import ru.hopes.workouttimer.data.dao.WorkoutDao
-import ru.hopes.workouttimer.data.dao.WorkoutWithExercises
 import ru.hopes.workouttimer.data.entity.ExerciseEntity
 import ru.hopes.workouttimer.data.entity.WorkoutEntity
 import ru.hopes.workouttimer.data.entity.WorkoutSessionEntity
@@ -25,12 +24,12 @@ class WorkoutRepositoryImpl @Inject constructor(
 ) : WorkoutRepository {
 
 
-    override fun getAllWorkouts(): Flow<List<WorkoutEntity>> {
-        return dao.getAllWorkouts()
+    override fun getAllWorkouts(): Flow<List<Workout>> {
+        return dao.getAllWorkouts().map { rows -> rows.map { Workout(it.id, it.name, emptyList(), it.lastUseAt) } }
     }
 
-    override fun getAllWorkoutsWithExercise(): Flow<List<WorkoutWithExercises>> {
-        return dao.getAllWorkoutsWithExercises()
+    override fun getAllWorkoutsWithExercise(): Flow<List<Workout>> {
+        return dao.getAllWorkoutsWithExercises().map { rows -> rows.map { it.toDomain() } }
     }
 
     override suspend fun getWorkoutById(id: Int): Workout? {
@@ -61,15 +60,15 @@ class WorkoutRepositoryImpl @Inject constructor(
         widgetUpdater.requestUpdate()
     }
 
-    override suspend fun deleteWorkout(workout: WorkoutEntity) {
+    override suspend fun deleteWorkout(workout: Workout) {
         withContext(Dispatchers.IO) {
-            dao.deleteWorkoutWithExercises(workout)
+            dao.deleteWorkoutWithExercises(WorkoutEntity(workout.id, workout.name, workout.lastUseAt))
         }
         widgetUpdater.requestUpdate()
     }
 
-    override fun searchWorkoutUseCase(query: String): Flow<List<WorkoutWithExercises>> {
-        return dao.searchWorkouts(query)
+    override fun searchWorkoutUseCase(query: String): Flow<List<Workout>> {
+        return dao.searchWorkouts(query).map { rows -> rows.map { it.toDomain() } }
     }
 
     override suspend fun addWorkout(workout: Workout) {

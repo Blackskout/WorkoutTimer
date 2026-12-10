@@ -65,10 +65,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import ru.hopes.workouttimer.R
-import ru.hopes.workouttimer.data.dao.ExerciseWithCatalog
-import ru.hopes.workouttimer.data.dao.WorkoutWithExercises
-import ru.hopes.workouttimer.data.entity.ExerciseEntity
-import ru.hopes.workouttimer.data.entity.WorkoutEntity
 import ru.hopes.workouttimer.presentation.ui.components.ActionSheet
 import ru.hopes.workouttimer.presentation.ui.components.ActionSheetItem
 import ru.hopes.workouttimer.presentation.ui.components.EmptyState
@@ -83,6 +79,8 @@ import ru.hopes.workouttimer.presentation.ui.theme.SectionSpacing
 import ru.hopes.workouttimer.presentation.ui.theme.WorkoutTimerTheme
 import ru.hopes.workouttimer.presentation.utils.DateFormatter
 import ru.hopes.workouttimer.presentation.utils.daysAgoText
+import ru.hopes.workouttimer.domain.model.Exercise
+import ru.hopes.workouttimer.domain.model.Workout
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,17 +88,17 @@ fun ListWorkoutScreen(
     modifier: Modifier = Modifier,
     viewModel: ListWorkoutViewModel = hiltViewModel(),
     onAddWorkoutClick: () -> Unit,
-    onOpen: (WorkoutEntity) -> Unit,
-    onStart: (WorkoutEntity) -> Unit,
+    onOpen: (Workout) -> Unit,
+    onStart: (Workout) -> Unit,
     onReturn: () -> Unit,
-    onEditClick: (WorkoutEntity) -> Unit = {},
+    onEditClick: (Workout) -> Unit = {},
     onExportImportClick: () -> Unit = {},
-    onHistoryClick: (WorkoutEntity) -> Unit = {},
+    onHistoryClick: (Workout) -> Unit = {},
     onExercisesClick: () -> Unit = {}
 ) {
     val state by viewModel.state.collectAsState()
-    var workoutToDelete by rememberSaveable { mutableStateOf<WorkoutEntity?>(null) }
-    var menuFor by remember { mutableStateOf<WorkoutEntity?>(null) }
+    var workoutToDeleteId by rememberSaveable { mutableStateOf<Int?>(null) }
+    var menuFor by remember { mutableStateOf<Workout?>(null) }
     var searchVisible by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val resources = LocalResources.current
@@ -129,21 +127,21 @@ fun ListWorkoutScreen(
         viewModel.dismissError()
     }
 
-    workoutToDelete?.let { target ->
+    state.workouts.find { it.id == workoutToDeleteId }?.let { target ->
         AlertDialog(
-            onDismissRequest = { workoutToDelete = null },
+            onDismissRequest = { workoutToDeleteId = null },
             title = { Text(stringResource(R.string.list_delete_title)) },
             text = { Text(stringResource(R.string.list_delete_message, target.name)) },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.deleteWorkout(target)
-                    workoutToDelete = null
+                    workoutToDeleteId = null
                 }) {
                     Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { workoutToDelete = null }) { Text(stringResource(R.string.common_cancel)) }
+                TextButton(onClick = { workoutToDeleteId = null }) { Text(stringResource(R.string.common_cancel)) }
             }
         )
     }
@@ -185,7 +183,7 @@ fun ListWorkoutScreen(
                     ActionSheetItem(
                         stringResource(R.string.common_delete), Icons.Default.Delete, {
                             menuFor = null
-                            workoutToDelete = target
+                            workoutToDeleteId = target.id
                         },
                         subtitle = if (entry.enabled) null else locked,
                         destructive = true,
@@ -295,10 +293,10 @@ fun ListWorkoutScreen(
 @Composable
 internal fun QueueContent(
     state: ListWorkoutState,
-    onOpen: (WorkoutEntity) -> Unit,
-    onStart: (WorkoutEntity) -> Unit,
+    onOpen: (Workout) -> Unit,
+    onStart: (Workout) -> Unit,
     onReturn: () -> Unit,
-    onMenuClick: (WorkoutEntity) -> Unit,
+    onMenuClick: (Workout) -> Unit,
     onAddWorkoutClick: () -> Unit
 ) {
     // Пока БД не ответила, экран пуст: иначе на холодном старте мелькает «тренировок нет».
@@ -331,16 +329,16 @@ internal fun QueueContent(
         // В поиске очереди нет — только плоский список совпадений.
         if (!state.isSearching) {
             state.nextWorkout?.let { next ->
-                item(key = "hero-${next.workout.id}") {
+                item(key = "hero-${next.id}") {
                     NextWorkoutCard(
                         item = next,
-                        durationMillis = state.lastSessionDurations[next.workout.id],
-                        action = heroActionOf(next.workout.id, state.runningWorkoutId),
+                        durationMillis = state.lastSessionDurations[next.id],
+                        action = heroActionOf(next.id, state.runningWorkoutId),
                         onAction = {
-                            if (state.runningWorkoutId == null) onStart(next.workout) else onReturn()
+                            if (state.runningWorkoutId == null) onStart(next) else onReturn()
                         },
-                        onMenu = { onMenuClick(next.workout) },
-                        onOpen = { onOpen(next.workout) }
+                        onMenu = { onMenuClick(next) },
+                        onOpen = { onOpen(next) }
                     )
                 }
             }
@@ -358,14 +356,14 @@ internal fun QueueContent(
         // поэтому первая строка тут — позиция 2. itemsIndexed вместо indexOf(item):
         // O(1) вместо O(n) на строку и без сравнения вложенных exercises по equals.
         val rows = if (state.isSearching) state.workouts else state.restOfQueue
-        itemsIndexed(rows, key = { _, item -> item.workout.id }) { index, item ->
+        itemsIndexed(rows, key = { _, item -> item.id }) { index, item ->
             WorkoutRow(
                 item = item,
                 position = if (state.isSearching) null else index + 2,
-                durationMillis = state.lastSessionDurations[item.workout.id],
-                isRunning = item.workout.id == state.runningWorkoutId,
-                onClick = { onOpen(item.workout) },
-                onMenu = { onMenuClick(item.workout) }
+                durationMillis = state.lastSessionDurations[item.id],
+                isRunning = item.id == state.runningWorkoutId,
+                onClick = { onOpen(item) },
+                onMenu = { onMenuClick(item) }
             )
         }
     }
@@ -373,7 +371,7 @@ internal fun QueueContent(
 
 @Composable
 private fun NextWorkoutCard(
-    item: WorkoutWithExercises,
+    item: Workout,
     durationMillis: Long?,
     action: HeroAction?,
     onAction: () -> Unit,
@@ -394,7 +392,7 @@ private fun NextWorkoutCard(
         ) {
             Icon(
                 Icons.Default.MoreVert,
-                contentDescription = stringResource(R.string.list_actions, item.workout.name),
+                contentDescription = stringResource(R.string.list_actions, item.name),
                 tint = OnAccent,
                 modifier = Modifier.size(28.dp)
             )
@@ -402,7 +400,7 @@ private fun NextWorkoutCard(
         Column {
             EyebrowLabel(text = stringResource(R.string.list_next), color = OnAccent.copy(alpha = 0.7f))
             Text(
-                text = item.workout.name,
+                text = item.name,
                 style = MaterialTheme.typography.headlineMedium,
                 color = OnAccent,
                 maxLines = 2,
@@ -411,7 +409,7 @@ private fun NextWorkoutCard(
                 modifier = Modifier.padding(top = 4.dp, end = 36.dp)
             )
             Text(
-                text = "${metaLine(item, durationMillis)} · ${daysAgoText(item.workout.lastUseAt)}",
+                text = "${metaLine(item, durationMillis)} · ${daysAgoText(item.lastUseAt)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = OnAccent.copy(alpha = 0.8f),
                 fontWeight = FontWeight.Medium,
@@ -449,7 +447,7 @@ private fun NextWorkoutCard(
 
 @Composable
 private fun WorkoutRow(
-    item: WorkoutWithExercises,
+    item: Workout,
     position: Int?,
     durationMillis: Long?,
     /** Эта тренировка сейчас идёт: акцентная рамка и «идёт» вместо давности. */
@@ -490,7 +488,7 @@ private fun WorkoutRow(
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = item.workout.name,
+                text = item.name,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -503,7 +501,7 @@ private fun WorkoutRow(
             )
         }
         Text(
-            text = if (isRunning) stringResource(R.string.list_running) else daysAgoText(item.workout.lastUseAt),
+            text = if (isRunning) stringResource(R.string.list_running) else daysAgoText(item.lastUseAt),
             style = MaterialTheme.typography.bodySmall,
             color = if (isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = if (isRunning) FontWeight.Medium else null
@@ -511,7 +509,7 @@ private fun WorkoutRow(
         IconButton(onClick = onMenu) {
             Icon(
                 Icons.Default.MoreVert,
-                contentDescription = stringResource(R.string.list_actions, item.workout.name),
+                contentDescription = stringResource(R.string.list_actions, item.name),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(24.dp)
             )
@@ -520,7 +518,7 @@ private fun WorkoutRow(
 }
 
 @Composable
-private fun metaLine(item: WorkoutWithExercises, durationMillis: Long?): String {
+private fun metaLine(item: Workout, durationMillis: Long?): String {
     val count = item.exercises.size
     return if (durationMillis != null) {
         stringResource(
@@ -539,23 +537,11 @@ private fun previewWorkout(
     name: String,
     lastUseAt: Long,
     exerciseCount: Int
-): WorkoutWithExercises = WorkoutWithExercises(
-    workout = WorkoutEntity(id = id, name = name, lastUseAt = lastUseAt),
+): Workout = Workout(
+    id = id, name = name, lastUseAt = lastUseAt,
     exercises = List(exerciseCount) { index ->
-        ExerciseWithCatalog(
-            exercise = ExerciseEntity(
-                id = index,
-                workoutId = id.toLong(),
-                name = "Упражнение ${index + 1}",
-                weight = 20.0,
-                sets = 3,
-                reps = 10,
-                restTimeMillis = 60_000,
-                orderInWorkout = index,
-                catalogId = index.toLong() + 1
-            ),
-            catalog = null
-        )
+        Exercise(id = index, name = "Упражнение ${index + 1}", weight = 20.0,
+            sets = 3, reps = 10, timeMillis = 60_000, order = index, catalogId = index.toLong() + 1)
     }
 )
 

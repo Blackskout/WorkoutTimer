@@ -2,8 +2,6 @@ package ru.hopes.workouttimer.presentation.screen.creation
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
-import ru.hopes.workouttimer.data.dao.WorkoutWithExercises
-import ru.hopes.workouttimer.data.entity.WorkoutEntity
 import ru.hopes.workouttimer.domain.model.RecordedSet
 import ru.hopes.workouttimer.domain.model.Workout
 import ru.hopes.workouttimer.domain.model.WorkoutSession
@@ -19,9 +17,9 @@ class FakeWorkoutRepository : WorkoutRepository {
     val updated = mutableListOf<Workout>()
     var storedWorkout: Workout? = null
 
-    override fun getAllWorkouts(): Flow<List<WorkoutEntity>> = flowOf(emptyList())
+    override fun getAllWorkouts(): Flow<List<Workout>> = flowOf(emptyList())
 
-    override fun getAllWorkoutsWithExercise(): Flow<List<WorkoutWithExercises>> = flowOf(emptyList())
+    override fun getAllWorkoutsWithExercise(): Flow<List<Workout>> = flowOf(emptyList())
 
     override suspend fun getWorkoutById(id: Int): Workout? = storedWorkout
 
@@ -33,9 +31,9 @@ class FakeWorkoutRepository : WorkoutRepository {
         updated += workout
     }
 
-    override suspend fun deleteWorkout(workout: WorkoutEntity) = Unit
+    override suspend fun deleteWorkout(workout: Workout) = Unit
 
-    override fun searchWorkoutUseCase(query: String): Flow<List<WorkoutWithExercises>> =
+    override fun searchWorkoutUseCase(query: String): Flow<List<Workout>> =
         flowOf(emptyList())
 
     override suspend fun updateLastUseAt(workoutId: Int) = Unit

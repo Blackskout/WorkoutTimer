@@ -9,10 +9,8 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import ru.hopes.workouttimer.data.dao.ExerciseWithCatalog
-import ru.hopes.workouttimer.data.dao.WorkoutWithExercises
-import ru.hopes.workouttimer.data.entity.ExerciseEntity
-import ru.hopes.workouttimer.data.entity.WorkoutEntity
+import ru.hopes.workouttimer.domain.model.Exercise
+import ru.hopes.workouttimer.domain.model.Workout
 
 class GetWidgetWorkoutsUseCaseTest {
 
@@ -21,29 +19,24 @@ class GetWidgetWorkoutsUseCaseTest {
         name: String,
         lastUseAt: Long,
         exerciseCount: Int = 1
-    ) = WorkoutWithExercises(
-        workout = WorkoutEntity(id = id, name = name, lastUseAt = lastUseAt),
+    ) = Workout(id = id, name = name, lastUseAt = lastUseAt,
         exercises = (1..exerciseCount).map { index ->
-            ExerciseWithCatalog(
-                exercise = ExerciseEntity(
+            Exercise(
                     id = index,
-                    workoutId = id.toLong(),
                     name = "Упражнение $index",
                     weight = 10.0,
                     sets = 3,
                     reps = 12,
-                    restTimeMillis = 120_000L,
-                    orderInWorkout = index,
+                    timeMillis = 120_000L,
+                    order = index,
                     note = "",
                     catalogId = index.toLong() + 1
-                ),
-                catalog = null
-            )
+                )
         }
     )
 
     private fun useCase(
-        workouts: List<WorkoutWithExercises> = emptyList(),
+        workouts: List<Workout> = emptyList(),
         durations: Map<Int, Long> = emptyMap()
     ): GetWidgetWorkoutsUseCase {
         val getAll = mockk<GetAllWorkoutsWithExerciseUseCase>()

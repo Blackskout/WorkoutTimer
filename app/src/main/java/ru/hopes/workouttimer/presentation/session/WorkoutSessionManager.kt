@@ -1,9 +1,6 @@
 package ru.hopes.workouttimer.presentation.session
 
-import android.content.Context
-import android.content.Intent
 import android.util.Log
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -25,7 +22,6 @@ import ru.hopes.workouttimer.domain.model.RecordedSet
 import ru.hopes.workouttimer.domain.repository.WorkoutRepository
 import ru.hopes.workouttimer.domain.usecase.FinishWorkoutSessionUseCase
 import ru.hopes.workouttimer.domain.usecase.GetWorkoutByIdUseCase
-import ru.hopes.workouttimer.presentation.service.TimerNotificationService
 import ru.hopes.workouttimer.presentation.service.WorkoutAlerts
 import ru.hopes.workouttimer.presentation.utils.SoundPlayer
 import ru.hopes.workouttimer.presentation.utils.VibrationManager
@@ -40,7 +36,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class WorkoutSessionManager @Inject constructor(
-    @ApplicationContext private val context: Context,
+    private val notifications: WorkoutNotifications,
     private val soundPlayer: SoundPlayer,
     private val getWorkoutByIdUseCase: GetWorkoutByIdUseCase,
     private val vibrationManager: VibrationManager,
@@ -187,7 +183,7 @@ class WorkoutSessionManager @Inject constructor(
     private fun endSession() {
         resetSessionScope()
         wakeLockHelper.release()
-        stopNotification()
+        notifications.stopNotification()
         workoutAlerts.dismiss()
         soundPlayer.release()
         _recordedSets.clear()
@@ -206,7 +202,7 @@ class WorkoutSessionManager @Inject constructor(
         registerInteraction()
         timerJob?.cancel()
         wakeLockHelper.release()
-        stopNotification()
+        notifications.stopNotification()
         updatePresent { current ->
             val phase = current.phase
             if (phase is WorkoutExecutionState.Rest) {
@@ -254,9 +250,9 @@ class WorkoutSessionManager @Inject constructor(
         wakeLockHelper.acquire(finishTime - System.currentTimeMillis())
 
         if (isExtension) {
-            updateNotification(rest.exercise.name, rest.currentSet, rest.totalSets, finishTime)
+            notifications.updateNotification(rest.exercise.name, rest.currentSet, rest.totalSets, finishTime)
         } else {
-            startNotification(rest.exercise.name, rest.currentSet, rest.totalSets, finishTime)
+            notifications.startNotification(rest.exercise.name, rest.currentSet, rest.totalSets, finishTime)
         }
 
         timerJob = sessionScope.launch {
@@ -297,13 +293,13 @@ class WorkoutSessionManager @Inject constructor(
     internal fun onRestFinished() {
         val previous = present?.phase as? WorkoutExecutionState.Rest
         timerJob?.cancel()
-        stopNotification()
+        notifications.stopNotification()
         soundPlayer.playSound(R.raw.timer)
         vibrationManager.vibrate()
         wakeLockHelper.release()
 
         if (previous != null && !workoutAlerts.isAppInForeground()) {
-            showRestFinishedNotification(
+            notifications.showRestFinishedNotification(
                 exerciseName = previous.exercise.name,
                 currentSet = previous.currentSet,
                 totalSets = previous.totalSets,
@@ -506,7 +502,7 @@ class WorkoutSessionManager @Inject constructor(
         registerInteraction()
         timerJob?.cancel()
         wakeLockHelper.release()
-        stopNotification()
+        notifications.stopNotification()
         _recordedSets.clear()
         _recordedSets += undo.recordedSetsBefore
         finishPending = undo.finishPendingBefore
@@ -527,29 +523,35 @@ class WorkoutSessionManager @Inject constructor(
         return true
     }
 
-    /** Переход по шторке выбора упражнения: без отдыха, с подхода, на котором остановились. */
+    /** Переход по шторке выбора упражнения: без сброса идущего отдыха. */
     fun moveToExercise(index: Int) {
         val current = present ?: return
         val target = current.exercises.getOrNull(index) ?: return
         registerInteraction()
         // Ушли с последнего подхода — следующий закрытый подход записывается заново.
         finishPending = false
-        timerJob?.cancel()
-        wakeLockHelper.release()
-        stopNotification()
+        val rest = current.phase as? WorkoutExecutionState.Rest
+        val nextPhase = rest?.copy(
+            exercise = target.exercise,
+            currentSet = target.nextSet,
+            totalSets = target.exercise.sets
+        ) ?: WorkoutExecutionState.Active(
+            exercise = target.exercise,
+            currentSet = target.nextSet,
+            totalSets = target.exercise.sets
+        )
         setSession(
             current.copy(
                 exerciseIndex = index,
-                phase = WorkoutExecutionState.Active(
-                    exercise = target.exercise,
-                    currentSet = target.nextSet,
-                    totalSets = target.exercise.sets
-                ),
+                phase = nextPhase,
                 restOver = false,
                 // Позиция выбрана руками — откат к прошлому подходу её бы молча перебил.
                 undo = null
             )
         )
+        if (rest != null && index != current.exerciseIndex) {
+            notifications.updateNotification(target.exercise.name, target.nextSet, target.exercise.sets, restFinishAt)
+        }
         scheduleIdleReminderIfActive()
     }
 
@@ -720,77 +722,9 @@ class WorkoutSessionManager @Inject constructor(
     private fun newSessionScope(): CoroutineScope =
         CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job))
 
-    private fun startNotification(
-        exerciseName: String,
-        currentSet: Int,
-        totalSets: Int,
-        finishAtMillis: Long
-    ) {
-        val intent = Intent(context, TimerNotificationService::class.java).apply {
-            action = TimerNotificationService.ACTION_START
-            putExtra(TimerNotificationService.EXTRA_EXERCISE_NAME, exerciseName)
-            putExtra(TimerNotificationService.EXTRA_CURRENT_SET, currentSet)
-            putExtra(TimerNotificationService.EXTRA_TOTAL_SETS, totalSets)
-            putExtra(TimerNotificationService.EXTRA_FINISH_AT, finishAtMillis)
-        }
-        context.startService(intent)
-    }
-
-    private fun updateNotification(
-        exerciseName: String,
-        currentSet: Int,
-        totalSets: Int,
-        finishAtMillis: Long
-    ) {
-        val intent = Intent(context, TimerNotificationService::class.java).apply {
-            action = TimerNotificationService.ACTION_UPDATE
-            putExtra(TimerNotificationService.EXTRA_EXERCISE_NAME, exerciseName)
-            putExtra(TimerNotificationService.EXTRA_CURRENT_SET, currentSet)
-            putExtra(TimerNotificationService.EXTRA_TOTAL_SETS, totalSets)
-            putExtra(TimerNotificationService.EXTRA_FINISH_AT, finishAtMillis)
-        }
-        context.startService(intent)
-    }
-
-    private fun stopNotification() {
-        val intent = Intent(context, TimerNotificationService::class.java).apply {
-            action = TimerNotificationService.ACTION_STOP
-        }
-        context.startService(intent)
-    }
-
-    private fun showRestFinishedNotification(
-        exerciseName: String,
-        currentSet: Int,
-        totalSets: Int,
-        isTransition: Boolean
-    ) {
-        val intent = Intent(context, TimerNotificationService::class.java).apply {
-            action = TimerNotificationService.ACTION_SHOW_FINISHED
-            putExtra(TimerNotificationService.EXTRA_EXERCISE_NAME, exerciseName)
-            putExtra(TimerNotificationService.EXTRA_CURRENT_SET, currentSet)
-            putExtra(TimerNotificationService.EXTRA_TOTAL_SETS, totalSets)
-            putExtra(TimerNotificationService.EXTRA_TRANSITION, isTransition)
-        }
-        context.startService(intent)
-    }
-
     private fun showIdleReminderNotification() {
         val phase = present?.phase as? WorkoutExecutionState.Active ?: return
-        val intent = Intent(context, TimerNotificationService::class.java).apply {
-            action = TimerNotificationService.ACTION_SHOW_IDLE_REMINDER
-            putExtra(TimerNotificationService.EXTRA_EXERCISE_NAME, phase.exercise.name)
-            putExtra(TimerNotificationService.EXTRA_CURRENT_SET, phase.currentSet)
-            putExtra(TimerNotificationService.EXTRA_TOTAL_SETS, phase.totalSets)
-        }
-        try {
-            context.startService(intent)
-        } catch (e: IllegalStateException) {
-            // Best-effort: приложение может быть целиком в фоне без сервиса переднего плана
-            // (ровно тот случай, ради которого напоминание есть), и тогда Android (API 26+)
-            // запрещает запуск сервиса и бросает IllegalStateException (на API 31+ — его
-            // подкласс ForegroundServiceStartNotAllowedException). Проглатываем.
-        }
+        notifications.showIdleReminderNotification(phase.exercise.name, phase.currentSet, phase.totalSets)
     }
 
     companion object {

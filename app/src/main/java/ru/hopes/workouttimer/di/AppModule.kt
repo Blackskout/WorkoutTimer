@@ -21,10 +21,15 @@ import ru.hopes.workouttimer.domain.repository.MusicControlRepository
 import ru.hopes.workouttimer.domain.repository.WidgetUpdater
 import ru.hopes.workouttimer.domain.repository.WorkoutRepository
 import ru.hopes.workouttimer.presentation.widget.GlanceWidgetUpdater
+import ru.hopes.workouttimer.presentation.service.AndroidWorkoutNotifications
+import ru.hopes.workouttimer.presentation.session.WorkoutNotifications
 
 @Module
 @InstallIn(SingletonComponent::class)
 object AppModule {
+
+    @Provides
+    fun provideWorkoutNotifications(impl: AndroidWorkoutNotifications): WorkoutNotifications = impl
 
     @Provides
     @Singleton

@@ -14,10 +14,15 @@ import javax.inject.Inject
 class WorkoutAlerts @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
+    companion object {
+        const val FINISHED_NOTIFICATION_ID = 2
+        const val IDLE_REMINDER_NOTIFICATION_ID = 3
+    }
+
     fun dismiss() {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        manager.cancel(TimerNotificationService.FINISHED_NOTIFICATION_ID)
-        manager.cancel(TimerNotificationService.IDLE_REMINDER_NOTIFICATION_ID)
+        manager.cancel(FINISHED_NOTIFICATION_ID)
+        manager.cancel(IDLE_REMINDER_NOTIFICATION_ID)
     }
 
     /**

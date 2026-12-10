@@ -6,6 +6,7 @@ import org.junit.Test
 import ru.hopes.workouttimer.domain.model.Exercise
 import ru.hopes.workouttimer.domain.model.ExerciseUnit
 import ru.hopes.workouttimer.domain.model.export.ExportExercise
+import ru.hopes.workouttimer.domain.model.export.toExport
 
 class ExportMapperTest {
 

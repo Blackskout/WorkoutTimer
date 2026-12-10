@@ -16,9 +16,9 @@ import ru.hopes.workouttimer.data.dao.WorkoutDao
 import ru.hopes.workouttimer.data.entity.ExerciseEntity
 import ru.hopes.workouttimer.data.entity.WorkoutEntity
 import ru.hopes.workouttimer.data.mapper.toDomain
-import ru.hopes.workouttimer.data.mapper.toExport
 import ru.hopes.workouttimer.domain.model.exerciseUnitOf
 import ru.hopes.workouttimer.domain.model.export.ExportData
+import ru.hopes.workouttimer.domain.model.export.toExport
 import ru.hopes.workouttimer.domain.repository.ExportImportRepository
 import ru.hopes.workouttimer.domain.repository.ImportError
 import ru.hopes.workouttimer.domain.repository.ImportResult
