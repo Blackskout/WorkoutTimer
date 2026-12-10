@@ -523,29 +523,35 @@ class WorkoutSessionManager @Inject constructor(
         return true
     }
 
-    /** Переход по шторке выбора упражнения: без отдыха, с подхода, на котором остановились. */
+    /** Переход по шторке выбора упражнения: без сброса идущего отдыха. */
     fun moveToExercise(index: Int) {
         val current = present ?: return
         val target = current.exercises.getOrNull(index) ?: return
         registerInteraction()
         // Ушли с последнего подхода — следующий закрытый подход записывается заново.
         finishPending = false
-        timerJob?.cancel()
-        wakeLockHelper.release()
-        notifications.stopNotification()
+        val rest = current.phase as? WorkoutExecutionState.Rest
+        val nextPhase = rest?.copy(
+            exercise = target.exercise,
+            currentSet = target.nextSet,
+            totalSets = target.exercise.sets
+        ) ?: WorkoutExecutionState.Active(
+            exercise = target.exercise,
+            currentSet = target.nextSet,
+            totalSets = target.exercise.sets
+        )
         setSession(
             current.copy(
                 exerciseIndex = index,
-                phase = WorkoutExecutionState.Active(
-                    exercise = target.exercise,
-                    currentSet = target.nextSet,
-                    totalSets = target.exercise.sets
-                ),
+                phase = nextPhase,
                 restOver = false,
                 // Позиция выбрана руками — откат к прошлому подходу её бы молча перебил.
                 undo = null
             )
         )
+        if (rest != null && index != current.exerciseIndex) {
+            notifications.updateNotification(target.exercise.name, target.nextSet, target.exercise.sets, restFinishAt)
+        }
         scheduleIdleReminderIfActive()
     }
 

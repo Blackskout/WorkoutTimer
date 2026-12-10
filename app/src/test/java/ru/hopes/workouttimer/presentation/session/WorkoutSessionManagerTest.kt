@@ -675,6 +675,7 @@ class WorkoutSessionManagerTest {
         manager.start(1)
         manager.onExerciseFinished()            // присед, подход 1
         manager.moveToExercise(1)   // бросили присед
+        manager.skipRest()
         manager.onExerciseFinished()            // жим — последний в списке, но присед не доделан
         assertFalse(setsSlot.isCaptured)
         assertEquals(2, (manager.phase as WorkoutExecutionState.Rest).currentSet)
@@ -1379,6 +1380,32 @@ class WorkoutSessionManagerTest {
     }
 
     @Test
+    fun `switching exercises during rest updates the notification without resetting the countdown`() = runManagerTest {
+        val manager = managerWith(workoutOf(ex(1, "Жим", sets = 2), ex(2, "Тяга", sets = 3)))
+        manager.start(1)
+        manager.onExerciseFinished()
+        val before = manager.rest
+        val deadline = slot<Long>()
+        verify(exactly = 1) { notifications.startNotification("Жим", 2, 2, capture(deadline)) }
+
+        manager.moveToExercise(1)
+        manager.moveToExercise(0)
+        manager.moveToExercise(1)
+
+        assertEquals(before.copy(exercise = manager.snapshot.exercises[1].exercise, currentSet = 1, totalSets = 3), manager.rest)
+        assertEquals(listOf(1, 0), manager.doneSets)
+        assertTrue(manager.isRestTimerActive)
+        verify(exactly = 2) { notifications.updateNotification("Тяга", 1, 3, deadline.captured) }
+        verify(exactly = 1) { notifications.updateNotification("Жим", 2, 2, deadline.captured) }
+        verify(exactly = 0) { notifications.stopNotification() }
+
+        manager.onRestFinished()
+
+        assertEquals("Тяга", manager.active.exercise.name)
+        assertEquals(1, manager.active.currentSet)
+    }
+
+    @Test
     fun `idle delivery uses the active set and abandon cancels future delivery`() = runManagerTest {
         val manager = managerWith(twoSetWorkout())
         manager.start(1)
@@ -1503,6 +1530,7 @@ class WorkoutSessionManagerTest {
 
         manager.moveToExercise(1)
         manager.moveToExercise(0)
+        manager.skipRest()
 
         assertEquals("Присед", manager.active.exercise.name)
         assertEquals(3, manager.active.currentSet)
@@ -1515,6 +1543,7 @@ class WorkoutSessionManagerTest {
         manager.onExerciseFinished() // присед сделан → отдых перед жимом
 
         manager.moveToExercise(0)
+        manager.skipRest()
 
         assertEquals(1, manager.active.currentSet)
         manager.onExerciseFinished() // повтор не превращает счётчик в «2 из 1»
@@ -1556,6 +1585,7 @@ class WorkoutSessionManagerTest {
         manager.moveToExercise(1)
         manager.onExerciseFinished() // B: 1 из 3
         manager.moveToExercise(0)
+        manager.skipRest()
 
         manager.onExerciseFinished() // A сделано → B, подход 2
 
@@ -1587,6 +1617,7 @@ class WorkoutSessionManagerTest {
         manager.start(1)
         manager.onExerciseFinished()
         manager.moveToExercise(0)
+        manager.skipRest()
 
         assertFalse(manager.isLastSetOfWorkout)
         manager.onExerciseFinished()
