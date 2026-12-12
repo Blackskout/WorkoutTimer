@@ -7,5 +7,5 @@ import javax.inject.Inject
 class AddWorkoutUseCase @Inject constructor(
     private val repo: WorkoutRepository
 ) {
-    suspend operator fun invoke(workout: Workout) = repo.addWorkout(workout)
+    suspend operator fun invoke(workout: Workout): Int = repo.addWorkout(workout)
 }

@@ -153,8 +153,15 @@ fun NavGraph(
                 CreateWorkoutScreen(
                     modifier = Modifier.fillMaxSize(),
                     viewModel = hiltViewModel(),
-                    onFinished = {
+                    onFinished = { navController.popBackStack() },
+                    canStart = !sessionShown,
+                    onStart = { id ->
                         navController.popBackStack()
+                        if (!miniBar.hasRunningWorkout) {
+                            navController.navigate(Screen.Execution.createRoute(id)) {
+                                launchSingleTop = true
+                            }
+                        }
                     }
                 )
             }

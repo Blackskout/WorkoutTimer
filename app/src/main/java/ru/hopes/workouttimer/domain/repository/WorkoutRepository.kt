@@ -10,7 +10,7 @@ interface WorkoutRepository {
         fun getAllWorkouts(): Flow<List<Workout>>
         fun getAllWorkoutsWithExercise(): Flow<List<Workout>>
         suspend fun getWorkoutById(id: Int): Workout?
-        suspend fun addWorkout(workout: Workout)
+        suspend fun addWorkout(workout: Workout): Int
         suspend fun updateWorkout(workout: Workout)
         suspend fun deleteWorkout(workout: Workout)
         fun searchWorkoutUseCase(query: String): Flow<List<Workout>>
